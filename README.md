@@ -53,3 +53,4 @@ cd ios && xcodegen && open Framebird.xcodeproj
 - [Architecture](docs/architecture.md): components, threads and data flow
 - [Wire protocol](docs/protocol.md): framing and message reference shared by every app
 - [Roadmap](docs/roadmap.md): milestones toward the first release and open decisions
+- [Publishing to the Microsoft Store](docs/publishing-windows.md): one-time setup, then `git tag v1.2.3` releases

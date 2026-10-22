@@ -4,10 +4,13 @@
 .EXAMPLE
     ./scripts/build.ps1
     ./scripts/build.ps1 -Release -SkipTests
+    ./scripts/build.ps1 -Release -Version 0.2.0
 #>
 param(
     [switch]$Release,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    # Overrides the version baked into the binaries (major.minor.patch).
+    [string]$Version
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,7 +33,9 @@ function Enter-VsDevShell {
 Enter-VsDevShell
 Push-Location $root
 try {
-    cmake --preset $preset
+    $configureArgs = @('--preset', $preset)
+    if ($Version) { $configureArgs += "-DFRAMEBIRD_VERSION=$Version" }
+    cmake @configureArgs
     if ($LASTEXITCODE) { throw 'CMake configure failed.' }
 
     cmake --build --preset $preset
