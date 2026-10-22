@@ -21,7 +21,7 @@ final class DeviceMonitor {
     }
 
     deinit {
-        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     var thermal: ThermalLevel {
