@@ -2,6 +2,7 @@
 
   desktop/windows/resources/framebird.ico          rounded tile, transparent corners
   ios/Framebird/Resources/Assets.xcassets/...png   full-bleed square (iOS applies its own mask)
+  desktop/windows/packaging/Assets/*.png           MSIX tile and Store logos
 
 The mark follows assets/brand/framebird-logo.svg: a dark tile holding a gradient
 lens ring and a bright centre. Pure standard library: python scripts/generate_icon.py
@@ -12,6 +13,7 @@ import zlib
 from pathlib import Path
 
 SIZES = (16, 24, 32, 48, 64, 128, 256)
+MSIX_ASSETS = {"Square44x44Logo.png": 44, "Square150x150Logo.png": 150, "StoreLogo.png": 50}
 SUPERSAMPLE = 4
 
 TILE = (0x10, 0x1C, 0x26)
@@ -106,6 +108,13 @@ def main():
     ios_icon.parent.mkdir(parents=True, exist_ok=True)
     ios_icon.write_bytes(render(1024, corner_radius=0))
     print(f"wrote {ios_icon}")
+
+    # Exact pixel sizes, because the package ships no resources.pri to pick scaled variants.
+    msix_assets = root / "desktop" / "windows" / "packaging" / "Assets"
+    msix_assets.mkdir(parents=True, exist_ok=True)
+    for name, size in MSIX_ASSETS.items():
+        (msix_assets / name).write_bytes(render(size))
+    print(f"wrote {len(MSIX_ASSETS)} MSIX assets to {msix_assets}")
 
 
 if __name__ == "__main__":

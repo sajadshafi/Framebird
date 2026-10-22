@@ -54,3 +54,4 @@ cd ios && xcodegen && open Framebird.xcodeproj
 - [Wire protocol](docs/protocol.md): framing and message reference shared by every app
 - [Roadmap](docs/roadmap.md): milestones toward the first release and open decisions
 - [Testing on a real iPhone](docs/testing-on-iphone.md): install a CI build with Sideloadly, no Mac needed
+- [Publishing to the Microsoft Store](docs/publishing-windows.md): one-time setup, then `git tag v1.2.3` releases
