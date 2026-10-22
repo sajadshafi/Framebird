@@ -1,0 +1,48 @@
+# Roadmap
+
+## Milestone 1: Foundation (in progress)
+
+- [x] Repository structure, build system, coding conventions
+- [x] Wire protocol v1, specified and implemented in C++ and Swift
+- [x] Shared C++ core: sockets, usbmux tunnel, session state machine with heartbeat and reconnect
+- [x] Windows desktop app: discovery (mDNS + USB), live preview, camera and quality selection, start/stop
+- [x] Phone simulator for desktop development without a device
+- [x] iPhone app: capture, hardware H.264 encode, Bonjour + TCP server, status UI
+- [ ] First on-device test of the iPhone app (needs a Mac with Xcode)
+
+## Milestone 2: Virtual camera
+
+- [ ] Windows 11: Media Foundation virtual camera (`MFCreateVirtualCamera`) with a COM media source, fed from the desktop app through shared memory
+- [ ] macOS: Camera Extension (CoreMedia I/O), fed through its sink stream
+- [ ] Verify "Framebird Camera" in Zoom, Teams, Meet (browser), OBS and the Windows Camera app
+
+## Milestone 3: macOS desktop app
+
+- [ ] SwiftUI shell over `core` using Swift/C++ interop
+- [ ] VideoToolbox decode, Metal preview
+- [ ] Bonjour discovery and the usbmux Unix socket
+
+## Milestone 4: Quality and resilience
+
+- [ ] Hardware decode on Windows (D3D11 device manager with the H.264 MFT) and a GPU NV12 preview path
+- [ ] Bandwidth-aware `Auto`: phone-side step down and recovery driven by send back-pressure
+- [ ] Thermal-aware quality on the phone
+- [ ] Secondary panel with the camera adjustments each iPhone supports reliably (exposure, focus lock, zoom)
+- [ ] Long-session soak tests: CPU/GPU, memory, phone temperature, sustained frame delivery
+
+## Milestone 5: First release
+
+- [ ] Guided first-run setup on both sides, including the USB driver check on Windows (Apple Devices / Apple Mobile Device Support)
+- [ ] Wi-Fi pairing confirmation, so a phone only streams to a desktop the user approved
+- [ ] Signed installers (MSIX for Windows, notarized DMG for macOS) and the App Store build
+- [ ] Crash reporting that is opt-in and local-first
+
+## Open decisions
+
+These are carried over from the product brief and tracked here until resolved.
+
+- Minimum iPhone and iOS versions. Current assumption: iOS 16+, because `Network.framework` and VideoToolbox low-latency encoding are mature there.
+- The cleanest supported virtual-camera implementation on current Windows and macOS (Milestone 2 prototypes decide this).
+- Which presets stay stable over long sessions on USB and Wi-Fi.
+- Pairing model for Wi-Fi. Discovery is fully local today; pairing adds a confirmation step.
+- Distribution and support model for a free app.

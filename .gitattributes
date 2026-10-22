@@ -1,0 +1,5 @@
+# Keep line endings consistent with .editorconfig regardless of core.autocrlf.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.ico binary

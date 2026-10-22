@@ -1,0 +1,95 @@
+# Architecture
+
+Framebird is two cooperating apps: an **iPhone app** that owns the camera and encoder, and a **desktop app** that receives, decodes, previews and republishes the video. They share one small binary protocol ([protocol.md](protocol.md)) carried over a single TCP stream, whether the link is USB or Wi-Fi.
+
+```
+ iPhone (Swift)                                     Desktop (C++)
+┌──────────────────────────────┐                 ┌───────────────────────────────────────────┐
+│ CameraCapture (AVFoundation) │                 │ DeviceDirectory                           │
+│        │ CVPixelBuffer       │   Bonjour       │   ├─ MdnsBrowser   (Wi-Fi discovery)      │
+│        ▼                     │ ◀────────────── │   └─ usbmux poll   (USB discovery)        │
+│ VideoEncoder (VideoToolbox)  │                 │                │ DeviceEndpoint           │
+│        │ H.264 AVCC          │   TCP :47390    │                ▼                          │
+│        ▼                     │   via Wi-Fi or  │ Session  (core, worker thread)            │
+│ StreamServer (Network.fw)    │ ◀─────────────▶ │   connect · handshake · heartbeat ·       │
+│   NWListener + Bonjour       │   usbmux tunnel │   reconnect · commands                    │
+└──────────────────────────────┘                 │                │ VideoFrame (AVCC)        │
+                                                 │                ▼                          │
+                                                 │ VideoPipeline                             │
+                                                 │   H264Decoder (Media Foundation) → NV12   │
+                                                 │   FrameConverter → BGRA                   │
+                                                 │   FrameSink fan-out ─┬─ Preview (Direct2D)│
+                                                 │                      └─ Virtual camera    │
+                                                 └───────────────────────────────────────────┘
+```
+
+## Design rules
+
+These follow directly from the product principles.
+
+- **The phone is the server.** It listens on TCP port `47390` and advertises `_framebird._tcp` over Bonjour. USB uses the same listener: the desktop asks Apple's `usbmuxd` to tunnel a TCP connection to that port on the device. One code path covers both transports.
+- **Encode once, on the phone.** The phone sends H.264 encoded by VideoToolbox in hardware. The desktop never re-encodes. It decodes once and fans the decoded frame out to every sink.
+- **One connection, one stream.** A session carries control messages and video on the same socket. TCP gives ordering and back-pressure; the phone drops frames rather than queueing when the socket is slow.
+- **The core knows nothing about UI or OS media APIs.** `core/` depends only on the C++ standard library and sockets, so the Windows and macOS apps share it unchanged. Decoding, rendering, discovery and virtual cameras live in each platform app behind small interfaces.
+- **State is explicit.** `Session` exposes `Idle → Connecting → Ready ⇄ Streaming`, plus `Reconnecting` and `Failed`. The UI renders state and never infers it.
+- **Desired state survives reconnects.** The session remembers whether the user wanted video, which camera and which quality, and replays them after a dropped link. The user doesn't press Start again.
+
+## Desktop core (`core/`)
+
+| Module | Responsibility |
+| --- | --- |
+| `util/byte_io` | Big-endian `ByteWriter` / `ByteReader` used by the protocol |
+| `util/plist` | Minimal XML property-list reader and writer, needed by usbmux |
+| `util/log` | Levelled logging with a pluggable sink |
+| `net/socket` | RAII blocking TCP (and Unix-domain on POSIX) sockets with connect timeouts |
+| `net/usbmux` | `usbmuxd` client: list attached iPhones and open a tunnel to a device port |
+| `protocol/packet`, `protocol/messages` | Framing and typed messages, `std::variant` based |
+| `protocol/channel` | Thread-safe send and single-reader receive of whole messages over a socket |
+| `session/session` | Desktop connection lifecycle: handshake, heartbeat, reconnect with backoff, commands |
+| `session/quality` | Quality presets and how `Auto` resolves per transport |
+| `video/avc` | AVCC ↔ Annex-B conversion and parameter-set extraction |
+
+### Threads
+
+- **UI thread** (platform app): owns windows and rendering. It never blocks on the network.
+- **Session worker** (one per session): connects, reads messages, sends heartbeats and reconnects. It calls `SessionObserver` from this thread.
+- **Decode** runs on the session worker in milestone 1, which keeps the pipeline zero-queue: a frame is decoded as soon as it arrives, and the newest decoded frame replaces the previous one in the preview store. If decoding becomes a bottleneck, the pipeline can move to its own thread behind the same interface.
+- Observer events that touch UI are marshalled with a `UiDispatcher` that posts closures to the window's message loop.
+
+## Windows app (`desktop/windows/`)
+
+| Folder | Contents |
+| --- | --- |
+| `app/` | `Application` (composition root), `DeviceDirectory`, `UiDispatcher` |
+| `ui/` | `MainWindow`, Direct2D/DirectWrite drawing, theme tokens and layout |
+| `video/` | `H264Decoder` (Media Foundation MFT), `FrameConverter` (NV12 → BGRA), `VideoPipeline`, `FrameStore` |
+| `platform/` | `MdnsBrowser` (Win10+ `DnsServiceBrowse`), COM and HRESULT helpers |
+
+The window follows the interface direction: one compact window with a large preview, a status indicator, a connection chip, a camera selector, a quality menu and one Start/Stop action. Selectors use native popup menus, so they're light and accessible. Controls that don't apply in the current state are hidden.
+
+## iPhone app (`ios/`)
+
+| Folder | Contents |
+| --- | --- |
+| `App/` | `FramebirdApp`, `AppModel` (composition root and state) |
+| `Camera/` | `CameraCapture`: session configuration, camera switching, preset to format mapping |
+| `Encoding/` | `VideoEncoder`: real-time VideoToolbox H.264, keyframe on demand, bitrate per preset |
+| `Transport/` | `StreamServer`: `NWListener` + Bonjour, one client at a time, framing |
+| `Protocol/` | Swift mirror of the wire protocol |
+| `Device/` | `DeviceMonitor`: battery and thermal state |
+| `UI/` | SwiftUI screens: status, local preview, permissions guidance |
+
+The phone keeps the screen awake while streaming and steps quality down when the thermal state reaches `serious`.
+
+## Virtual camera
+
+The virtual camera is a `FrameSink`, so it receives the same decoded frames as the preview.
+
+- **Windows 11:** a Media Foundation virtual camera (`MFCreateVirtualCamera`) backed by a COM media source DLL. Frame Server loads it, and it reads frames from the desktop app through a shared-memory ring.
+- **macOS 13+:** a CoreMedia I/O Camera Extension embedded in the app, fed through its sink stream.
+
+Both need platform prototypes before release. See the [roadmap](roadmap.md).
+
+## Privacy
+
+Video only travels over the link the user chose: the USB cable or the local network. Nothing is sent to a server, and no account is required. The desktop app shows exactly which device it is connected to and has a one-click stop.

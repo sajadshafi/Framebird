@@ -1,0 +1,42 @@
+# XcodeGen spec for the Framebird iPhone app. Generate the project with:
+#   cd ios && xcodegen
+name: Framebird
+options:
+  bundleIdPrefix: com.birdscode
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  Framebird:
+    type: application
+    platform: iOS
+    sources:
+      - Framebird
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.birdscode.framebird
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Framebird/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Framebird
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIRequiredDeviceCapabilities: [arm64]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIApplicationSupportsIndirectInputEvents: true
+        NSCameraUsageDescription: >-
+          Framebird sends your camera to your computer so you can use it in calls, streams and recordings.
+          Video goes straight to your computer over USB or your local network.
+        NSLocalNetworkUsageDescription: >-
+          Framebird uses your local network so your computer can find this iPhone and receive its camera directly.
+        NSBonjourServices:
+          - _framebird._tcp

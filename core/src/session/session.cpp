@@ -1,0 +1,399 @@
+#include "framebird/session/session.hpp"
+
+#include "framebird/net/usbmux.hpp"
+#include "framebird/protocol/channel.hpp"
+#include "framebird/util/clock.hpp"
+#include "framebird/util/log.hpp"
+
+#include <algorithm>
+#include <array>
+
+namespace framebird {
+
+using namespace std::chrono_literals;
+using namespace protocol;
+
+namespace {
+
+constexpr auto kReceivePoll = 200ms;
+constexpr auto kHandshakeTimeout = 5s;
+constexpr std::array kBackoff = {500ms, 1000ms, 2000ms, 3000ms, 4000ms};
+
+std::chrono::milliseconds backoff_for(int attempt) {
+    return kBackoff[std::min<size_t>(static_cast<size_t>(attempt), kBackoff.size() - 1)];
+}
+
+template <typename... Ts>
+struct Overloaded : Ts... {
+    using Ts::operator()...;
+};
+
+// The phone declined the session in a way retrying can't fix.
+class Refused : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+bool is_permanent(ErrorCode code) {
+    return code == ErrorCode::Busy || code == ErrorCode::UnsupportedVersion;
+}
+
+} // namespace
+
+Connector default_connector() {
+    return [](const DeviceEndpoint& endpoint, std::chrono::milliseconds timeout) {
+        if (endpoint.transport == Transport::Usb) {
+            return usbmux::connect(endpoint.usb_device_id, kDefaultPort);
+        }
+        return net::Socket::connect_tcp(endpoint.host, endpoint.port, timeout);
+    };
+}
+
+Session::Session(SessionOptions options, SessionObserver& observer, Connector connector)
+    : options_(std::move(options)), observer_(observer), connector_(std::move(connector)) {}
+
+Session::~Session() {
+    stop_worker();
+}
+
+void Session::connect(const DeviceEndpoint& endpoint) {
+    stop_worker();
+    {
+        std::scoped_lock lock(mutex_);
+        endpoint_ = endpoint;
+    }
+    worker_ = std::jthread([this, endpoint](std::stop_token stop) { run(stop, endpoint); });
+}
+
+void Session::disconnect() {
+    stop_worker();
+    {
+        std::scoped_lock lock(mutex_);
+        endpoint_.reset();
+    }
+    set_state(SessionState::Idle);
+}
+
+void Session::stop_worker() {
+    if (!worker_.joinable()) {
+        return;
+    }
+    worker_.request_stop();
+    if (auto channel = current_channel()) {
+        try {
+            channel->send(Bye{"Desktop disconnected"});
+        } catch (const std::exception&) {
+            // The link may already be gone; shutting down below is enough.
+        }
+        channel->shutdown();
+    }
+    wake_.notify_all();
+    worker_.join();
+}
+
+void Session::start_stream() {
+    CameraPosition camera;
+    QualityPreset quality;
+    {
+        std::scoped_lock lock(mutex_);
+        want_streaming_ = true;
+        camera = camera_;
+        quality = quality_;
+    }
+    send(StartStream{camera, quality});
+    if (state() == SessionState::Ready) {
+        set_state(SessionState::Streaming);
+    }
+}
+
+void Session::stop_stream() {
+    {
+        std::scoped_lock lock(mutex_);
+        want_streaming_ = false;
+    }
+    send(StopStream{});
+    if (state() == SessionState::Streaming) {
+        set_state(SessionState::Ready);
+    }
+}
+
+void Session::set_camera(CameraPosition camera) {
+    {
+        std::scoped_lock lock(mutex_);
+        camera_ = camera;
+    }
+    send(SetCamera{camera});
+}
+
+void Session::set_quality(QualityPreset quality) {
+    {
+        std::scoped_lock lock(mutex_);
+        quality_ = quality;
+    }
+    send(SetQuality{quality});
+}
+
+void Session::request_keyframe() {
+    send(RequestKeyframe{});
+}
+
+SessionState Session::state() const {
+    std::scoped_lock lock(mutex_);
+    return state_;
+}
+
+std::optional<DeviceEndpoint> Session::endpoint() const {
+    std::scoped_lock lock(mutex_);
+    return endpoint_;
+}
+
+bool Session::wants_streaming() const {
+    std::scoped_lock lock(mutex_);
+    return want_streaming_;
+}
+
+CameraPosition Session::camera() const {
+    std::scoped_lock lock(mutex_);
+    return camera_;
+}
+
+QualityPreset Session::quality() const {
+    std::scoped_lock lock(mutex_);
+    return quality_;
+}
+
+void Session::set_state(SessionState state, std::string detail) {
+    {
+        std::scoped_lock lock(mutex_);
+        if (state_ == state && detail.empty()) {
+            return;
+        }
+        state_ = state;
+    }
+    log_info("session: {}{}{}", to_string(state), detail.empty() ? "" : " - ", detail);
+    observer_.on_state_changed(state, detail);
+}
+
+std::shared_ptr<MessageChannel> Session::current_channel() const {
+    std::scoped_lock lock(mutex_);
+    return channel_;
+}
+
+void Session::set_channel(std::shared_ptr<MessageChannel> channel) {
+    std::scoped_lock lock(mutex_);
+    channel_ = std::move(channel);
+}
+
+void Session::send(const Message& message) {
+    auto channel = current_channel();
+    if (!channel) {
+        return; // not connected: the desired state is replayed on connect
+    }
+    try {
+        channel->send(message);
+    } catch (const std::exception& error) {
+        // The worker notices the broken link and reconnects.
+        log_warning("send {} failed: {}", protocol::to_string(type_of(message)), error.what());
+    }
+}
+
+void Session::run(std::stop_token stop, DeviceEndpoint endpoint) {
+    int attempt = 0;
+    bool connected_once = false;
+
+    while (!stop.stop_requested()) {
+        set_state(connected_once ? SessionState::Reconnecting : SessionState::Connecting,
+                  connected_once ? "Lost the connection. Trying again…" : "");
+
+        std::string detail;
+        const LinkEnd end = run_link(stop, endpoint, detail);
+        set_channel(nullptr);
+
+        if (end == LinkEnd::Stopped || stop.stop_requested()) {
+            return;
+        }
+        if (end == LinkEnd::GiveUp) {
+            set_state(SessionState::Failed, detail);
+            return;
+        }
+        if (last_received_us_ != 0) {
+            connected_once = true;
+            attempt = 0; // a link that worked earns a fresh retry budget
+            last_received_us_ = 0;
+        }
+        if (++attempt > options_.max_reconnect_attempts) {
+            set_state(SessionState::Failed, endpoint.transport == Transport::Usb
+                                                ? "Can't reach the iPhone over USB. Check the cable and "
+                                                  "make sure Framebird is open on the phone."
+                                                : "Can't reach the iPhone over Wi-Fi. Make sure both "
+                                                  "devices are on the same network and Framebird is open.");
+            return;
+        }
+
+        log_info("session: retrying in {} ms ({})", backoff_for(attempt - 1).count(), detail);
+        std::unique_lock lock(mutex_);
+        wake_.wait_for(lock, stop, backoff_for(attempt - 1), [] { return false; });
+    }
+}
+
+Session::LinkEnd Session::run_link(std::stop_token stop, const DeviceEndpoint& endpoint, std::string& detail) {
+    try {
+        auto channel = std::make_shared<MessageChannel>(connector_(endpoint, options_.connect_timeout));
+        set_channel(channel);
+        if (stop.stop_requested()) {
+            return LinkEnd::Stopped;
+        }
+
+        handshake(*channel, stop);
+        apply_desired_state(*channel);
+
+        const uint64_t start = monotonic_us();
+        last_received_us_ = start;
+        last_ping_us_ = start;
+        window_start_us_ = start;
+
+        while (!stop.stop_requested()) {
+            auto message = channel->receive(kReceivePoll);
+            const uint64_t now = monotonic_us();
+
+            if (message) {
+                last_received_us_ = now;
+                if (const auto end = handle_message(*channel, *message, detail)) {
+                    return *end;
+                }
+            } else if (now - last_received_us_ > static_cast<uint64_t>(options_.link_timeout.count()) * 1000) {
+                detail = "The iPhone stopped responding.";
+                return LinkEnd::Retry;
+            }
+
+            if (now - last_ping_us_ >= static_cast<uint64_t>(options_.heartbeat_interval.count()) * 1000) {
+                channel->send(Ping{++ping_nonce_, now});
+                last_ping_us_ = now;
+            }
+            update_stats(now);
+        }
+        return LinkEnd::Stopped;
+    } catch (const Refused& refusal) {
+        detail = refusal.what();
+        return LinkEnd::GiveUp;
+    } catch (const std::exception& error) {
+        detail = error.what();
+        return stop.stop_requested() ? LinkEnd::Stopped : LinkEnd::Retry;
+    }
+}
+
+void Session::handshake(MessageChannel& channel, std::stop_token stop) {
+    channel.send(Hello{kProtocolVersion, options_.client_name, options_.client_id});
+
+    const auto deadline = std::chrono::steady_clock::now() + kHandshakeTimeout;
+    while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
+        auto message = channel.receive(kReceivePoll);
+        if (!message) {
+            continue;
+        }
+        if (auto* ack = std::get_if<HelloAck>(&*message)) {
+            log_info("connected to {} ({})", ack->device_name, ack->device_model);
+            observer_.on_device_info(*ack);
+            return;
+        }
+        if (auto* error = std::get_if<Error>(&*message)) {
+            observer_.on_remote_error(*error);
+            const std::string reason(protocol::to_string(error->code));
+            if (is_permanent(error->code)) {
+                throw Refused(reason);
+            }
+            throw net::NetError(reason);
+        }
+    }
+    throw net::NetError("The iPhone didn't answer the handshake.");
+}
+
+void Session::apply_desired_state(MessageChannel& channel) {
+    bool streaming;
+    StartStream start;
+    {
+        std::scoped_lock lock(mutex_);
+        streaming = want_streaming_;
+        start = {camera_, quality_};
+    }
+    if (streaming) {
+        channel.send(start);
+    }
+    set_state(streaming ? SessionState::Streaming : SessionState::Ready);
+}
+
+std::optional<Session::LinkEnd> Session::handle_message(MessageChannel& channel, const Message& message,
+                                                        std::string& detail) {
+    using Result = std::optional<LinkEnd>;
+    return std::visit(
+        Overloaded{
+            [&](const VideoFrame& frame) -> Result {
+                ++window_frames_;
+                window_bytes_ += frame.data.size();
+                ++stats_.frames_received;
+                observer_.on_video_frame(frame);
+                return std::nullopt;
+            },
+            [&](const StreamFormat& format) -> Result {
+                log_info("stream format {}x{} @ {} fps", format.width, format.height, format.fps);
+                observer_.on_stream_format(format);
+                return std::nullopt;
+            },
+            [&](const Ping& ping) -> Result {
+                channel.send(Pong{ping.nonce, ping.sent_us});
+                return std::nullopt;
+            },
+            [&](const Pong& pong) -> Result {
+                stats_.rtt_ms = static_cast<double>(monotonic_us() - pong.sent_us) / 1000.0;
+                return std::nullopt;
+            },
+            [&](const DeviceStatus& status) -> Result {
+                observer_.on_device_status(status);
+                return std::nullopt;
+            },
+            [&](const Error& error) -> Result {
+                observer_.on_remote_error(error);
+                if (is_permanent(error.code)) {
+                    detail = std::string(protocol::to_string(error.code));
+                    return LinkEnd::GiveUp;
+                }
+                return std::nullopt;
+            },
+            [&](const Bye& bye) -> Result {
+                detail = bye.reason.empty() ? "The iPhone closed the connection." : bye.reason;
+                return LinkEnd::Retry;
+            },
+            [](const auto&) -> Result {
+                return std::nullopt; // messages meant for the phone are ignored
+            },
+        },
+        message);
+}
+
+void Session::update_stats(uint64_t now_us) {
+    const uint64_t elapsed = now_us - window_start_us_;
+    if (elapsed < 1'000'000) {
+        return;
+    }
+    const double seconds = static_cast<double>(elapsed) / 1e6;
+    stats_.fps = static_cast<double>(window_frames_) / seconds;
+    stats_.bitrate_kbps = static_cast<double>(window_bytes_) * 8.0 / 1000.0 / seconds;
+    window_start_us_ = now_us;
+    window_frames_ = 0;
+    window_bytes_ = 0;
+    observer_.on_stats(stats_);
+}
+
+std::string_view to_string(SessionState state) {
+    switch (state) {
+    case SessionState::Idle: return "idle";
+    case SessionState::Connecting: return "connecting";
+    case SessionState::Ready: return "ready";
+    case SessionState::Streaming: return "streaming";
+    case SessionState::Reconnecting: return "reconnecting";
+    case SessionState::Failed: return "failed";
+    }
+    return "unknown";
+}
+
+} // namespace framebird
