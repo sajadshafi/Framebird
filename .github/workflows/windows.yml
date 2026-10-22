@@ -1,5 +1,6 @@
 # Builds and tests the Windows app on every push, packages it as MSIX, and on a
-# version tag (v1.2.3) uploads that package to the Microsoft Store.
+# version tag (v1.2.3) on master uploads that package to the Microsoft Store.
+# Branching and release process: docs/branching.md
 #
 # Store setup (see docs/publishing-windows.md):
 #   repository variables: MSSTORE_PRODUCT_ID, MSSTORE_IDENTITY_NAME,
@@ -72,6 +73,17 @@ jobs:
     timeout-minutes: 30
 
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require the tag to be on master
+        shell: pwsh
+        run: |
+          # Releases ship from master only (docs/branching.md); a tag elsewhere builds but never publishes.
+          git merge-base --is-ancestor $env:GITHUB_SHA origin/master
+          if ($LASTEXITCODE) { throw "Tag ${{ github.ref_name }} is not on master; refusing to publish." }
+
       - name: Download MSIX
         uses: actions/download-artifact@v4
         with:

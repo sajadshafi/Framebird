@@ -1,9 +1,9 @@
 # Publishing to the Microsoft Store
 
-Framebird ships to the Store as an **MSIX** package. The Store signs it, so no code-signing certificate is needed. After a one-time setup, releasing is one command:
+Framebird ships to the Store as an **MSIX** package. The Store signs it, so no code-signing certificate is needed. After a one-time setup, releasing comes down to tagging `master` (the full release flow is in [branching.md](branching.md)):
 
 ```bash
-git tag v0.2.0 && git push origin v0.2.0
+git tag -a v0.2.0 -m "Framebird 0.2.0" && git push origin v0.2.0
 ```
 
 The [Windows build workflow](../.github/workflows/windows.yml) then builds and tests that version, packages `Framebird-0.2.0-x64.msix` and submits it to the Store. Certification usually takes a few hours to 3 days, after which the update reaches users automatically.
@@ -80,10 +80,7 @@ If your account type doesn't offer Microsoft Entra applications, everything up t
 
 ## Releasing an update
 
-1. Make sure `master` is green.
-2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`. Versions must always increase.
-3. Watch **Actions → Windows build**. The `publish` job submits the package with the existing listing.
-4. Follow certification in Partner Center.
+Follow the release steps in [branching.md](branching.md#shipping-a-release). In short: merge `release/X.Y.Z` into `master`, tag the merge `vX.Y.Z` and push the tag. Versions must always increase, and the workflow refuses to publish a tag that isn't on `master`. Then watch **Actions → Windows build** and follow certification in Partner Center.
 
 ## Testing a package locally
 

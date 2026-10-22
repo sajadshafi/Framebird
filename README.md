@@ -55,3 +55,4 @@ cd ios && xcodegen && open Framebird.xcodeproj
 - [Roadmap](docs/roadmap.md): milestones toward the first release and open decisions
 - [Testing on a real iPhone](docs/testing-on-iphone.md): install a CI build with Sideloadly, no Mac needed
 - [Publishing to the Microsoft Store](docs/publishing-windows.md): one-time setup, then `git tag v1.2.3` releases
+- [Branching and releases](docs/branching.md): Git Flow lite, step-by-step release and hotfix commands
