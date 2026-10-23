@@ -6,6 +6,8 @@
 #include <framebird/util/clock.hpp>
 #include <framebird/util/log.hpp>
 
+#include <avrt.h>
+
 #include <algorithm>
 #include <format>
 
@@ -27,6 +29,17 @@ SessionOptions session_options() {
     options.client_name = computer_name();
     options.client_id = "windows:" + options.client_name;
     return options;
+}
+
+// The session worker decodes in real time. Registering it with the multimedia
+// scheduler keeps it on schedule when Framebird isn't the foreground app, so
+// apps using the virtual camera don't see it slow down. Once per thread.
+void register_media_thread() {
+    thread_local const HANDLE registration = [] {
+        DWORD task_index = 0;
+        return AvSetMmThreadCharacteristicsW(L"Capture", &task_index);
+    }();
+    (void)registration;
 }
 
 std::wstring trimmed(std::wstring text) {
@@ -116,6 +129,7 @@ void Application::on_device_info(const protocol::HelloAck& info) {
 }
 
 void Application::on_stream_format(const protocol::StreamFormat& format) {
+    register_media_thread();
     pipeline_.on_stream_format(format);
     dispatcher_.post([this, format] {
         view_.format = format;
@@ -189,6 +203,10 @@ void Application::select_quality(protocol::QualityPreset quality) {
 void Application::set_always_on_top(bool enabled) {
     view_.always_on_top = enabled;
     window_.set_topmost(enabled);
+}
+
+void Application::set_preview_visible(bool visible) {
+    preview_.set_visible(visible);
 }
 
 void Application::set_up_camera() {

@@ -49,6 +49,7 @@ private:
     void select_camera(protocol::CameraPosition camera) override;
     void select_quality(protocol::QualityPreset quality) override;
     void set_always_on_top(bool enabled) override;
+    void set_preview_visible(bool visible) override;
     void set_up_camera() override;
     void rename_camera(const std::string& name) override;
 

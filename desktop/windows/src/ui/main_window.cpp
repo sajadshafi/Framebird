@@ -171,6 +171,7 @@ LRESULT MainWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam) {
         return 1; // everything is painted by Direct2D
 
     case WM_SIZE:
+        actions_.set_preview_visible(wparam != SIZE_MINIMIZED);
         canvas_.resize(LOWORD(lparam), HIWORD(lparam));
         invalidate();
         return 0;

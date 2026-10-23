@@ -5,6 +5,9 @@
 namespace framebird::video {
 
 void PreviewSink::on_frame(const DecodedFrame& frame) {
+    if (!visible_) {
+        return;
+    }
     auto& image = store_.back_buffer();
     image.width = frame.width;
     image.height = frame.height;

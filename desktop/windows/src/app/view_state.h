@@ -52,6 +52,7 @@ public:
     virtual void select_camera(protocol::CameraPosition camera) = 0;
     virtual void select_quality(protocol::QualityPreset quality) = 0;
     virtual void set_always_on_top(bool enabled) = 0;
+    virtual void set_preview_visible(bool visible) = 0; // false while minimized
     virtual void set_up_camera() = 0;
     virtual void rename_camera(const std::string& name) = 0; // empty: back to the default name
 };

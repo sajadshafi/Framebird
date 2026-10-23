@@ -30,7 +30,7 @@ target_link_libraries(Framebird PRIVATE
     framebird::core
     d2d1 dwrite dwmapi dnsapi
     mfplat mfuuid wmcodecdspuuid
-    ole32 shell32 advapi32
+    ole32 shell32 advapi32 avrt
 )
 
 framebird_configure_target(Framebird)
