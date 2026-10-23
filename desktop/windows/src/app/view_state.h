@@ -1,5 +1,7 @@
 #pragma once
 
+#include "vcam/virtual_camera.h"
+
 #include <framebird/protocol/messages.hpp>
 #include <framebird/session/session.hpp>
 
@@ -30,6 +32,11 @@ struct ViewState {
     SessionStats stats;
     bool always_on_top = false;
 
+    // The "Framebird Camera" device other apps select.
+    vcam::CameraStatus camera_status = vcam::CameraStatus::NotInstalled;
+    std::string camera_name;   // as other apps list it
+    std::string camera_detail; // explanation for Failed
+
     [[nodiscard]] bool connected() const {
         return session == SessionState::Ready || session == SessionState::Streaming;
     }
@@ -45,6 +52,8 @@ public:
     virtual void select_camera(protocol::CameraPosition camera) = 0;
     virtual void select_quality(protocol::QualityPreset quality) = 0;
     virtual void set_always_on_top(bool enabled) = 0;
+    virtual void set_up_camera() = 0;
+    virtual void rename_camera(const std::string& name) = 0; // empty: back to the default name
 };
 
 } // namespace framebird::app

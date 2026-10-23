@@ -8,8 +8,10 @@ src/
   app/                  Application (composition root), DeviceDirectory, ViewState, UiDispatcher
   ui/                   MainWindow, Canvas (Direct2D wrapper), theme tokens
   video/                H264Decoder, VideoPipeline, PreviewSink, FrameStore, NV12→BGRA
+  vcam/                 VirtualCamera (MFCreateVirtualCamera), CameraSink, shared frame layout
   platform/             mDNS browser, COM and HRESULT helpers, UTF-8 conversion
-resources/              icon, version info, DPI-aware manifest
+camera/                 FramebirdCamera.dll: the media source behind "Framebird Camera"
+resources/              icon, version info, DPI-aware manifest, rename dialog
 ```
 
 ## Data flow
@@ -24,6 +26,17 @@ The window renders `ViewState` and raises `ViewActions`; it holds no application
 | --- | --- |
 | `--connect host[:port]` | Skip discovery and connect to that address, e.g. the phone simulator |
 | `--verbose` | Debug-level logging to the debugger output and stderr |
+| `--install-camera` | Elevated helper: installs and registers `FramebirdCamera.dll` (the app runs it for you) |
+| `--uninstall-camera` | Elevated helper: unregisters the camera and removes the installed DLL |
+
+## Using Framebird in other apps
+
+On Windows 11, Framebird adds a camera that Teams, Meet (in the browser), Zoom, OBS and the Camera app can select. It's listed as **Framebird Camera** unless you rename it (⋯ → **Rename camera**).
+
+- **First launch:** Framebird offers a one-time setup, and Windows asks for administrator permission because a camera source is registered for the whole machine. If you skip it, it stays available under ⋯ → **Set up Framebird Camera**.
+- The camera exists while Framebird is open. Apps show a dark idle picture until you press **Start camera**.
+- If it doesn't appear, check **Settings › Privacy & security › Camera › Let desktop apps access your camera**, then restart the app you're calling from: most apps only list cameras when they start.
+- For development, `regsvr32 FramebirdCamera.dll` from an elevated prompt registers the build output directly. Keep the build somewhere Frame Server (Local Service) can read, not under `C:\Users`.
 
 ## USB on Windows
 

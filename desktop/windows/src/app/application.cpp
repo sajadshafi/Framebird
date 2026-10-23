@@ -1,17 +1,20 @@
 #include "app/application.h"
 
 #include "platform/strings.h"
+#include "vcam/shared_frames.h"
 
 #include <framebird/util/clock.hpp>
 #include <framebird/util/log.hpp>
 
 #include <algorithm>
+#include <format>
 
 namespace framebird::app {
 
 namespace {
 
 constexpr uint64_t kKeyframeRequestIntervalUs = 500'000;
+constexpr size_t kMaxCameraNameLength = 64;
 
 std::string computer_name() {
     wchar_t buffer[MAX_COMPUTERNAME_LENGTH + 1] = {};
@@ -26,17 +29,36 @@ SessionOptions session_options() {
     return options;
 }
 
+std::wstring trimmed(std::wstring text) {
+    const auto first = text.find_first_not_of(L" \t");
+    if (first == std::wstring::npos) {
+        return {};
+    }
+    text = text.substr(first, text.find_last_not_of(L" \t") - first + 1);
+    return text.size() > kMaxCameraNameLength ? text.substr(0, kMaxCameraNameLength) : text;
+}
+
 } // namespace
 
 Application::Application(LaunchOptions options)
     : options_(std::move(options)),
+      settings_(Settings::load()),
       preview_(frames_, [this] { window_.notify_frame_ready(); }),
       window_(*this, view_, frames_, dispatcher_),
       directory_([this](std::vector<DeviceEndpoint> devices) {
           dispatcher_.post([this, devices = std::move(devices)]() mutable { on_devices_changed(std::move(devices)); });
       }),
+      virtual_camera_([this](vcam::CameraStatus status, std::string detail) {
+          dispatcher_.post([this, status, detail = std::move(detail)] {
+              view_.camera_status = status;
+              view_.camera_detail = detail;
+              refresh();
+          });
+      }),
       session_(session_options(), *this) {
     pipeline_.add_sink(preview_);
+    pipeline_.add_sink(camera_sink_);
+    view_.camera_name = win::to_utf8(camera_name());
 }
 
 Application::~Application() {
@@ -48,6 +70,7 @@ int Application::run(HINSTANCE instance, int show_command) {
         return 1;
     }
     dispatcher_.attach(window_.hwnd());
+    start_virtual_camera(true);
 
     if (options_.manual_endpoint) {
         view_.devices = {*options_.manual_endpoint};
@@ -68,6 +91,9 @@ int Application::run(HINSTANCE instance, int show_command) {
 // ---- SessionObserver: called on the session worker thread -------------------
 
 void Application::on_state_changed(SessionState state, const std::string& detail) {
+    if (state != SessionState::Streaming) {
+        camera_sink_.on_stream_reset(); // apps see the idle picture, not a frozen frame
+    }
     dispatcher_.post([this, state, detail] {
         view_.session = state;
         view_.detail = detail;
@@ -163,6 +189,83 @@ void Application::select_quality(protocol::QualityPreset quality) {
 void Application::set_always_on_top(bool enabled) {
     view_.always_on_top = enabled;
     window_.set_topmost(enabled);
+}
+
+void Application::set_up_camera() {
+    // Elevation is needed only to register the media source; "Try again" after a failure skips it.
+    if (vcam::VirtualCamera::install_state() != vcam::InstallState::Installed) {
+        if (!vcam::VirtualCamera::install(window_.hwnd())) {
+            return; // declined, or it failed; the menu keeps offering it
+        }
+        settings_.camera_setup_declined = false;
+        settings_.save();
+    }
+    virtual_camera_.publish(camera_name());
+}
+
+void Application::rename_camera(const std::string& name) {
+    std::wstring wide = trimmed(win::to_wide(name));
+    if (wide == vcam::kDefaultCameraName) {
+        wide.clear();
+    }
+    if (wide == settings_.camera_name) {
+        return;
+    }
+    settings_.camera_name = std::move(wide);
+    settings_.save();
+    view_.camera_name = win::to_utf8(camera_name());
+
+    // Re-publishing under the new name replaces the device. Not set up yet: the name applies once it is.
+    if (view_.camera_status == vcam::CameraStatus::Available || view_.camera_status == vcam::CameraStatus::Failed) {
+        virtual_camera_.publish(camera_name());
+    }
+    refresh();
+}
+
+// ---- Virtual camera ---------------------------------------------------------
+
+std::wstring Application::camera_name() const {
+    return settings_.camera_name.empty() ? std::wstring(vcam::kDefaultCameraName) : settings_.camera_name;
+}
+
+void Application::start_virtual_camera(bool offer_setup) {
+    if (!vcam::VirtualCamera::supported()) {
+        view_.camera_status = vcam::CameraStatus::Unsupported;
+        return;
+    }
+
+    const vcam::InstallState state = vcam::VirtualCamera::install_state();
+    switch (state) {
+    case vcam::InstallState::Installed: virtual_camera_.publish(camera_name()); return;
+    case vcam::InstallState::NotBundled:
+        view_.camera_status = vcam::CameraStatus::Failed;
+        view_.camera_detail = "FramebirdCamera.dll is missing next to Framebird.exe. Reinstall Framebird.";
+        return;
+    case vcam::InstallState::Missing:
+    case vcam::InstallState::Outdated: break;
+    }
+
+    view_.camera_status = vcam::CameraStatus::NotInstalled;
+    const bool outdated = state == vcam::InstallState::Outdated;
+    if (!offer_setup || (!outdated && settings_.camera_setup_declined)) {
+        return;
+    }
+    // Ask once the window is up, from the message loop.
+    dispatcher_.post([this, outdated] {
+        const std::wstring text =
+            outdated ? L"Framebird has an updated camera component for Windows.\n\n"
+                       L"Windows will ask for permission to install it."
+                     : std::format(L"Framebird can add “{}” to Windows, so Teams, Meet, Zoom, OBS and other "
+                                   L"apps can use your iPhone as a camera.\n\nWindows will ask for permission once.",
+                                   camera_name());
+        if (MessageBoxW(window_.hwnd(), text.c_str(), L"Set up Framebird Camera", MB_OKCANCEL | MB_ICONINFORMATION) ==
+            IDOK) {
+            set_up_camera();
+        } else if (!outdated) {
+            settings_.camera_setup_declined = true;
+            settings_.save();
+        }
+    });
 }
 
 // ---- Discovery --------------------------------------------------------------

@@ -47,6 +47,8 @@ Remove-Item $layout -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force (Join-Path $layout 'Assets') | Out-Null
 
 Copy-Item $exe $layout
+# The virtual camera's media source (see desktop/windows/README.md).
+Copy-Item (Join-Path (Split-Path $exe) 'FramebirdCamera.dll') $layout
 Copy-Item (Join-Path $root 'desktop/windows/packaging/Assets/*.png') (Join-Path $layout 'Assets')
 
 $manifest = Get-Content (Join-Path $root 'desktop/windows/packaging/AppxManifest.xml.in') -Raw

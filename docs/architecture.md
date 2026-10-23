@@ -85,10 +85,27 @@ The phone keeps the screen awake while streaming and steps quality down when the
 
 The virtual camera is a `FrameSink`, so it receives the same decoded frames as the preview.
 
-- **Windows 11:** a Media Foundation virtual camera (`MFCreateVirtualCamera`) backed by a COM media source DLL. Frame Server loads it, and it reads frames from the desktop app through a shared-memory ring.
-- **macOS 13+:** a CoreMedia I/O Camera Extension embedded in the app, fed through its sink stream.
+### Windows 11
 
-Both need platform prototypes before release. See the [roadmap](roadmap.md).
+```
+ Framebird.exe (user session)                   Frame Server service (session 0)
+┌─────────────────────────────┐               ┌───────────────────────────────────┐
+│ VideoPipeline ─▶ CameraSink │   shared      │ FramebirdCamera.dll               │
+│                 (NV12 copy) │ ── section ─▶ │  Activator → MediaSource          │ ─▶ Teams, Meet,
+│ VirtualCamera               │  2 NV12 slots │   → MediaStream → FrameReader     │    Zoom, OBS…
+│  (MFCreateVirtualCamera)    │               │     scale · letterbox · 30 fps    │
+└─────────────────────────────┘               └───────────────────────────────────┘
+```
+
+- **`FramebirdCamera.dll`** (`desktop/windows/camera/`) is a COM media source with one NV12 stream, offered at 1080p, 720p and 360p, 30 fps. Frame Server loads it whenever an app opens the camera.
+- **`VirtualCamera`** (`src/vcam/`) calls `MFCreateVirtualCamera` with session lifetime: the camera appears while Framebird runs and disappears when it exits. The name is the user's choice (⋯ → Rename camera), stored in `HKCU\Software\BirdsCode\Framebird`. Renaming re-creates the device under the new name.
+- **Frames** travel through the named section `Global\FramebirdCameraFrames`, because Frame Server runs as a service in session 0. Only services may create `Global\` objects, so the media source creates it and the app opens it. The app writes each decoded picture into the slot the source isn't reading; a per-slot sequence number detects torn reads. The layout is in `src/vcam/shared_frames.h`.
+- **Idle picture:** without a frame in the last 1.5 s (Framebird stopped, or not streaming), the source sends a dark frame with the Framebird lens mark, so apps never freeze or error.
+- **One-time setup:** a virtual camera source must be registered machine-wide, so the first launch offers to set it up. `Framebird.exe --install-camera` runs elevated, copies the DLL to `%ProgramData%\Framebird` (readable by Frame Server, writable only by administrators) and registers its CLSID in `HKLM`. `--uninstall-camera` reverses it.
+
+### macOS 13+
+
+A CoreMedia I/O Camera Extension embedded in the app, fed through its sink stream. See the [roadmap](roadmap.md).
 
 ## Privacy
 

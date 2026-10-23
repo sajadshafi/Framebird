@@ -1,5 +1,6 @@
 #include "app/application.h"
 #include "platform/strings.h"
+#include "vcam/virtual_camera.h"
 
 #include <framebird/protocol/packet.hpp>
 #include <framebird/util/log.hpp>
@@ -12,6 +13,7 @@
 #include <charconv>
 #include <optional>
 #include <string>
+#include <string_view>
 
 using namespace framebird;
 
@@ -55,6 +57,21 @@ app::LaunchOptions parse_command_line() {
     return options;
 }
 
+// `--install-camera` / `--uninstall-camera`: the elevated helper that registers
+// the virtual camera's media source. Returns its exit code, or nothing for a normal launch.
+std::optional<int> run_helper_command() {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::optional<int> result;
+    if (argc == 2 && std::wstring_view(argv[1]) == L"--install-camera") {
+        result = vcam::VirtualCamera::run_install();
+    } else if (argc == 2 && std::wstring_view(argv[1]) == L"--uninstall-camera") {
+        result = vcam::VirtualCamera::run_uninstall();
+    }
+    LocalFree(argv);
+    return result;
+}
+
 // Process-wide COM and Media Foundation lifetime.
 class PlatformScope {
 public:
@@ -83,6 +100,9 @@ private:
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
+    if (const auto exit_code = run_helper_command()) {
+        return *exit_code;
+    }
     PlatformScope platform;
     app::Application application(parse_command_line());
     return application.run(instance, show_command);
