@@ -2,7 +2,7 @@
 #   cd ios && xcodegen
 name: Framebird
 options:
-  bundleIdPrefix: com.birdscode
+  bundleIdPrefix: dev.sajadshafi
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
@@ -22,7 +22,9 @@ targets:
       - Framebird
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.birdscode.framebird
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sajadshafi.framebird
+        DEVELOPMENT_TEAM: 2NT6XCPY52
+        CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
