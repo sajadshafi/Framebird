@@ -1,5 +1,6 @@
 #include "app/application.h"
 #include "platform/strings.h"
+#include "vcam/virtual_camera.h"
 
 #include <framebird/protocol/packet.hpp>
 #include <framebird/util/log.hpp>
@@ -12,6 +13,7 @@
 #include <charconv>
 #include <optional>
 #include <string>
+#include <string_view>
 
 using namespace framebird;
 
@@ -55,6 +57,34 @@ app::LaunchOptions parse_command_line() {
     return options;
 }
 
+// `--install-camera` / `--uninstall-camera`: the elevated helper that registers
+// the virtual camera's media source. Returns its exit code, or nothing for a normal launch.
+std::optional<int> run_helper_command() {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::optional<int> result;
+    if (argc == 2 && std::wstring_view(argv[1]) == L"--install-camera") {
+        result = vcam::VirtualCamera::run_install();
+    } else if (argc == 2 && std::wstring_view(argv[1]) == L"--uninstall-camera") {
+        result = vcam::VirtualCamera::run_uninstall();
+    }
+    LocalFree(argv);
+    return result;
+}
+
+// Windows 11 throttles apps whose windows are minimized or covered (EcoQoS):
+// their threads run on efficiency cores at low clocks. Framebird decodes video
+// in real time for other apps while it sits in the background, so a throttled
+// decoder falls behind, frames pile up in the socket and play back in a burst
+// when the window returns. Opt out, as media apps are expected to.
+void keep_full_speed_in_background() {
+    PROCESS_POWER_THROTTLING_STATE state{};
+    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    state.StateMask = 0; // both off
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
+}
+
 // Process-wide COM and Media Foundation lifetime.
 class PlatformScope {
 public:
@@ -83,6 +113,10 @@ private:
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
+    if (const auto exit_code = run_helper_command()) {
+        return *exit_code;
+    }
+    keep_full_speed_in_background();
     PlatformScope platform;
     app::Application application(parse_command_line());
     return application.run(instance, show_command);

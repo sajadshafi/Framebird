@@ -12,7 +12,9 @@
 
 ## Milestone 2: Virtual camera
 
-- [ ] Windows 11: Media Foundation virtual camera (`MFCreateVirtualCamera`) with a COM media source, fed from the desktop app through shared memory
+- [x] Windows 11: Media Foundation virtual camera (`MFCreateVirtualCamera`) with a COM media source, fed from the desktop app through shared memory
+- [x] Windows: user-chosen camera name (⋯ → Rename camera)
+- [ ] Windows: virtual camera in the MSIX/Store build. The elevated setup writes `HKLM`, which packaged apps can't do, so it needs a packaged registration path
 - [ ] macOS: Camera Extension (CoreMedia I/O), fed through its sink stream
 - [ ] Verify "Framebird Camera" in Zoom, Teams, Meet (browser), OBS and the Windows Camera app
 

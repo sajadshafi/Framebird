@@ -4,9 +4,13 @@ add_executable(Framebird WIN32
     src/main.cpp
     src/app/application.cpp
     src/app/device_directory.cpp
+    src/app/settings.cpp
     src/platform/mdns_browser.cpp
+    src/ui/camera_name_dialog.cpp
     src/ui/canvas.cpp
     src/ui/main_window.cpp
+    src/vcam/camera_sink.cpp
+    src/vcam/virtual_camera.cpp
     src/video/color_convert.cpp
     src/video/frame_store.cpp
     src/video/h264_decoder.cpp
@@ -26,7 +30,31 @@ target_link_libraries(Framebird PRIVATE
     framebird::core
     d2d1 dwrite dwmapi dnsapi
     mfplat mfuuid wmcodecdspuuid
-    ole32 shell32
+    ole32 shell32 advapi32 avrt
 )
 
 framebird_configure_target(Framebird)
+
+# FramebirdCamera.dll: the media source Windows loads for "Framebird Camera".
+# It's built next to Framebird.exe, which installs it (see src/vcam/virtual_camera.cpp).
+add_library(FramebirdCamera SHARED
+    camera/activator.cpp
+    camera/dll_main.cpp
+    camera/frame_reader.cpp
+    camera/media_source.cpp
+    camera/media_stream.cpp
+    camera/framebird_camera.def
+)
+
+target_include_directories(FramebirdCamera PRIVATE src)
+
+target_link_libraries(FramebirdCamera PRIVATE
+    mfplat mfuuid mfsensorgroup
+    advapi32 ole32
+)
+
+framebird_configure_target(FramebirdCamera)
+# Virtual camera sources are a Windows 11 feature (NTDDI_WIN10_NI).
+target_compile_definitions(FramebirdCamera PRIVATE NTDDI_VERSION=0x0A00000C)
+
+add_dependencies(Framebird FramebirdCamera)

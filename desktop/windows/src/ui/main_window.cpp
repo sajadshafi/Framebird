@@ -2,7 +2,9 @@
 
 #include "platform/strings.h"
 #include "resources/resource.h"
+#include "ui/camera_name_dialog.h"
 #include "ui/theme.h"
+#include "vcam/shared_frames.h"
 #include "version.h"
 
 #include <framebird/session/quality.hpp>
@@ -17,6 +19,7 @@ namespace framebird::ui {
 
 using framebird::protocol::CameraPosition;
 using framebird::protocol::QualityPreset;
+using framebird::vcam::CameraStatus;
 using framebird::win::to_wide;
 
 namespace {
@@ -30,6 +33,10 @@ constexpr UINT kCameraCommandBase = 2000;
 constexpr UINT kQualityCommandBase = 3000;
 constexpr UINT kCommandAlwaysOnTop = 4001;
 constexpr UINT kCommandAbout = 4002;
+constexpr UINT kCommandCameraStatus = 4003;
+constexpr UINT kCommandSetUpCamera = 4004;
+constexpr UINT kCommandRenameCamera = 4005;
+constexpr UINT kCommandCameraDetails = 4006;
 
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmCaptionColor = 35;
@@ -64,6 +71,19 @@ std::wstring quality_chip_label(const app::ViewState& view) {
         return std::format(L"Auto · {}p", view.format->height);
     }
     return to_wide(quality_label(view.quality));
+}
+
+// First line of the ⋯ menu: what other apps see.
+std::wstring camera_status_label(const app::ViewState& view) {
+    const std::wstring name = to_wide(view.camera_name);
+    switch (view.camera_status) {
+    case CameraStatus::Unsupported: return L"Using Framebird in other apps needs Windows 11";
+    case CameraStatus::NotInstalled: return L"Framebird Camera isn't set up yet";
+    case CameraStatus::Starting: return std::format(L"Adding “{}” to Windows…", name);
+    case CameraStatus::Available: return std::format(L"Other apps list this camera as “{}”", name);
+    case CameraStatus::Failed: return std::format(L"“{}” isn't available", name);
+    }
+    return {};
 }
 
 D2D1_RECT_F inset(const D2D1_RECT_F& r, float dx, float dy) {
@@ -151,6 +171,7 @@ LRESULT MainWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam) {
         return 1; // everything is painted by Direct2D
 
     case WM_SIZE:
+        actions_.set_preview_visible(wparam != SIZE_MINIMIZED);
         canvas_.resize(LOWORD(lparam), HIWORD(lparam));
         invalidate();
         return 0;
@@ -310,6 +331,10 @@ void MainWindow::draw_preview_message(const D2D1_RECT_F& area) {
     case SessionState::Ready:
         headline = std::format(L"{} is ready", name);
         body = L"Press Start camera to see the live preview.";
+        if (view_.camera_status == CameraStatus::Available) {
+            body += std::format(L" Then choose “{}” as the camera in Teams, Meet, Zoom or OBS.",
+                                to_wide(view_.camera_name));
+        }
         icon = theme::kIconCamera;
         icon_color = theme::kReady;
         break;
@@ -570,11 +595,35 @@ void MainWindow::show_quality_menu() {
 
 void MainWindow::show_more_menu() {
     HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING | MF_GRAYED, kCommandCameraStatus, camera_status_label(view_).c_str());
+    switch (view_.camera_status) {
+    case CameraStatus::NotInstalled:
+        AppendMenuW(menu, MF_STRING, kCommandSetUpCamera, L"Set up Framebird Camera…");
+        break;
+    case CameraStatus::Failed:
+        AppendMenuW(menu, MF_STRING, kCommandCameraDetails, L"Show details…");
+        AppendMenuW(menu, MF_STRING, kCommandSetUpCamera, L"Try again");
+        break;
+    default: break;
+    }
+    if (view_.camera_status != CameraStatus::Unsupported) {
+        AppendMenuW(menu, MF_STRING, kCommandRenameCamera, L"Rename camera…");
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (view_.always_on_top ? MF_CHECKED : 0), kCommandAlwaysOnTop, L"Always on top");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCommandAbout, L"About Framebird");
 
     switch (track_menu(menu, Target::More)) {
+    case kCommandSetUpCamera: actions_.set_up_camera(); break;
+    case kCommandRenameCamera:
+        if (const auto name = ask_camera_name(window_, to_wide(view_.camera_name), vcam::kDefaultCameraName)) {
+            actions_.rename_camera(win::to_utf8(*name));
+        }
+        break;
+    case kCommandCameraDetails:
+        MessageBoxW(window_, to_wide(view_.camera_detail).c_str(), L"Framebird Camera", MB_OK | MB_ICONWARNING);
+        break;
     case kCommandAlwaysOnTop: actions_.set_always_on_top(!view_.always_on_top); break;
     case kCommandAbout:
         MessageBoxW(window_,

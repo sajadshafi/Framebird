@@ -1,9 +1,12 @@
 #pragma once
 
 #include "app/device_directory.h"
+#include "app/settings.h"
 #include "app/ui_dispatcher.h"
 #include "app/view_state.h"
 #include "ui/main_window.h"
+#include "vcam/camera_sink.h"
+#include "vcam/virtual_camera.h"
 #include "video/frame_store.h"
 #include "video/preview_sink.h"
 #include "video/video_pipeline.h"
@@ -46,23 +49,32 @@ private:
     void select_camera(protocol::CameraPosition camera) override;
     void select_quality(protocol::QualityPreset quality) override;
     void set_always_on_top(bool enabled) override;
+    void set_preview_visible(bool visible) override;
+    void set_up_camera() override;
+    void rename_camera(const std::string& name) override;
 
     void on_devices_changed(std::vector<DeviceEndpoint> devices);
     void connect_to(const DeviceEndpoint& endpoint);
     void auto_connect();
     void refresh();
 
+    void start_virtual_camera(bool offer_setup);
+    [[nodiscard]] std::wstring camera_name() const;
+
     LaunchOptions options_;
+    Settings settings_;
     ViewState view_;
     UiDispatcher dispatcher_;
 
     video::FrameStore frames_;
     video::PreviewSink preview_;
+    vcam::CameraSink camera_sink_;
     video::VideoPipeline pipeline_;
     std::atomic<uint64_t> last_keyframe_request_us_{0};
 
     ui::MainWindow window_;
     DeviceDirectory directory_;
+    vcam::VirtualCamera virtual_camera_;
     Session session_; // last: stopped first on destruction, before what it calls into
 };
 
