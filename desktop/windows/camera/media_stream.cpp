@@ -29,7 +29,9 @@ HRESULT make_media_type(const OutputMode& size, IMFMediaType** type) {
     nv12->SetUINT32(MF_MT_FIXED_SIZE_SAMPLES, TRUE);
     nv12->SetUINT32(MF_MT_DEFAULT_STRIDE, size.width);
     nv12->SetUINT32(MF_MT_SAMPLE_SIZE, size.width * size.height * 3 / 2);
-    nv12->SetUINT32(MF_MT_AVG_BITRATE, size.width * size.height * 12 * size.fps);
+    // Uncompressed NV12 at 4K60 is about 6 Gbit/s, more than the attribute holds.
+    const uint64_t bitrate = uint64_t{size.width} * size.height * 12 * size.fps;
+    nv12->SetUINT32(MF_MT_AVG_BITRATE, static_cast<UINT32>(std::min<uint64_t>(bitrate, UINT32_MAX)));
     MFSetAttributeSize(nv12.Get(), MF_MT_FRAME_SIZE, size.width, size.height);
     MFSetAttributeRatio(nv12.Get(), MF_MT_FRAME_RATE, size.fps, 1);
     MFSetAttributeRatio(nv12.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);

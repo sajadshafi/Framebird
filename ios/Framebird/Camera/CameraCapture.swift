@@ -21,7 +21,10 @@ final class CameraCapture: NSObject {
     private var device: AVCaptureDevice?
 
     /// Sizes offered to the desktop, landscape. It decides which of them the whole path carries.
-    private static let offeredSizes: [(width: Int32, height: Int32)] = [(1280, 720), (1920, 1080), (3840, 2160)]
+    /// A size without a native format (1440p on most iPhones) is captured from a larger one and
+    /// scaled down by the encoder.
+    private static let offeredSizes: [(width: Int32, height: Int32)] =
+        [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]
     private static let maxOfferedFPS = 60.0
     private static let maxZoom: CGFloat = 10
     private static let lightLevels: Int32 = 3
@@ -117,12 +120,25 @@ final class CameraCapture: NSObject {
         }
     }
 
-    /// Picks the smallest native format that covers the mode at its frame rate.
+    /// 16:9 formats at least as large as `width` × `height`, smallest first. An exact match
+    /// is used as is; a larger one is scaled down by the encoder.
+    private static func formats(of device: AVCaptureDevice, covering width: Int32,
+                                _ height: Int32) -> [AVCaptureDevice.Format] {
+        device.formats
+            .filter { format in
+                let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+                return size.width * 9 == size.height * 16 && size.width >= width && size.height >= height
+            }
+            .sorted {
+                CMVideoFormatDescriptionGetDimensions($0.formatDescription).width <
+                    CMVideoFormatDescriptionGetDimensions($1.formatDescription).width
+            }
+    }
+
+    /// Picks the smallest format that covers the mode at its frame rate.
     private func apply(mode: VideoMode, to device: AVCaptureDevice) throws {
-        let candidates = device.formats.filter { format in
-            let size = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-            let supportsRate = format.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(mode.fps) }
-            return size.width == mode.width && size.height == mode.height && supportsRate
+        let candidates = Self.formats(of: device, covering: mode.width, mode.height).filter { format in
+            format.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= Double(mode.fps) }
         }
         guard let format = candidates.first else { throw CameraError.unavailable }
 
@@ -154,11 +170,7 @@ final class CameraCapture: NSObject {
         guard let device = device(for: camera) else { return nil }
 
         let modes: [ModeCapability] = offeredSizes.compactMap { size in
-            let rates = device.formats
-                .filter { format in
-                    let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-                    return dimensions.width == size.width && dimensions.height == size.height
-                }
+            let rates = formats(of: device, covering: size.width, size.height)
                 .flatMap(\.videoSupportedFrameRateRanges)
                 .map { min($0.maxFrameRate, maxOfferedFPS) }
             guard let best = rates.max(), best >= 24 else { return nil }

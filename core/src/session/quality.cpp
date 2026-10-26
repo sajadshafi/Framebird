@@ -44,16 +44,14 @@ VideoMode video_mode_for(QualityPreset preset, Transport transport) {
     return transport == Transport::Usb ? VideoMode{1920, 1080, 30} : VideoMode{1280, 720, 30};
 }
 
-std::vector<ModeLimit> connection_limits(Transport transport) {
-    if (transport == Transport::Usb) {
-        return {{720, 60}, {1080, 60}, {2160, 30}};
-    }
-    return {{720, 60}, {1080, 30}};
+std::vector<ModeLimit> connection_limits(Transport /*transport*/) {
+    return {{720, 60}, {1080, 60}, {1440, 60}, {2160, 60}};
 }
 
-VideoPath::VideoPath(CameraCapabilities camera, Transport transport, std::vector<ModeLimit> output)
-    : camera_(std::move(camera)), transport_(transport), connection_(connection_limits(transport)),
-      output_(std::move(output)) {}
+VideoPath::VideoPath(CameraCapabilities camera, Transport transport, std::vector<ModeLimit> output,
+                     bool from_presets)
+    : camera_(std::move(camera)), transport_(transport), from_presets_(from_presets),
+      connection_(connection_limits(transport)), output_(std::move(output)) {}
 
 uint16_t VideoPath::max_fps(uint16_t height) const {
     return std::min({phone_max_fps(camera_, height), limit_at(connection_, height), limit_at(output_, height)});
@@ -62,6 +60,12 @@ uint16_t VideoPath::max_fps(uint16_t height) const {
 Availability VideoPath::check(uint16_t height, uint16_t fps) const {
     const std::string size = resolution_label(height);
     const uint16_t phone = phone_max_fps(camera_, height);
+    if (from_presets_ && (phone == 0 || fps > phone)) {
+        // An older iPhone app only knows a few presets; the camera itself may well do more.
+        return {Limiter::Phone, fps > phone && phone != 0
+                                    ? std::format("Update Framebird on the iPhone for {} fps at {}", fps, size)
+                                    : std::format("Update Framebird on the iPhone for {}", size)};
+    }
     if (phone == 0) {
         return {Limiter::Phone, std::format("This camera can't capture {}", size)};
     }
@@ -138,7 +142,7 @@ ResolvedVideo VideoPath::resolve(const VideoChoice& choice) const {
 VideoPath video_path(const protocol::HelloAck& device, CameraPosition camera, Transport transport,
                      std::vector<ModeLimit> output) {
     if (device.capabilities.empty()) {
-        return {capabilities_from_presets(camera, device.presets), transport, std::move(output)};
+        return {capabilities_from_presets(camera, device.presets), transport, std::move(output), true};
     }
     const CameraCapabilities* listed = device.capabilities_for(camera);
     return {listed ? *listed : CameraCapabilities{camera, {}, {}}, transport, std::move(output)};
@@ -170,6 +174,16 @@ std::string resolution_label(uint16_t height) {
         return "Auto";
     }
     return height == 2160 ? "4K" : std::format("{}p", height);
+}
+
+std::string resolution_name(uint16_t height) {
+    switch (height) {
+    case 720: return "HD";
+    case 1080: return "FHD";
+    case 1440: return "QHD";
+    case 2160: return "UHD";
+    default: return {};
+    }
 }
 
 std::string frame_rate_label(uint16_t fps) {

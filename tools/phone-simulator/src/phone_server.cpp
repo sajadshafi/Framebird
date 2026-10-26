@@ -19,12 +19,12 @@ namespace {
 
 constexpr auto kStatusInterval = 5s;
 
-// Roughly what a recent iPhone offers: 4K at 60 fps on the rear camera, 4K at 30 on the front.
+// Roughly what a recent iPhone offers: up to 4K at 60 fps on the rear camera, 4K at 30 on the front.
 std::vector<CameraCapabilities> simulated_capabilities() {
     constexpr uint8_t kAuto = ControlRange::kHasAuto;
     return {
         {CameraPosition::Back,
-         {{1280, 720, 60}, {1920, 1080, 60}, {3840, 2160, 60}},
+         {{1280, 720, 60}, {1920, 1080, 60}, {2560, 1440, 60}, {3840, 2160, 60}},
          {{CameraControl::Iso, kAuto, 32, 3072, 1, 100},
           {CameraControl::ExposureBias, 0, -800, 800, 10, 0},
           {CameraControl::WhiteBalance, kAuto, 2500, 8000, 50, 5000},
@@ -32,7 +32,7 @@ std::vector<CameraCapabilities> simulated_capabilities() {
           {CameraControl::Zoom, 0, 100, 1000, 10, 100},
           {CameraControl::Light, 0, 0, 3, 1, 0}}},
         {CameraPosition::Front,
-         {{1280, 720, 60}, {1920, 1080, 60}, {3840, 2160, 30}},
+         {{1280, 720, 60}, {1920, 1080, 60}, {2560, 1440, 60}, {3840, 2160, 30}},
          {{CameraControl::Iso, kAuto, 32, 2048, 1, 100},
           {CameraControl::ExposureBias, 0, -800, 800, 10, 0},
           {CameraControl::WhiteBalance, kAuto, 2500, 8000, 50, 5000},

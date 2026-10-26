@@ -137,10 +137,10 @@ TEST_CASE("protocol: video mode, controls and camera state round-trip") {
 namespace {
 
 CameraCapabilities iphone_rear() {
-    return {CameraPosition::Back, {{1280, 720, 60}, {1920, 1080, 60}, {3840, 2160, 60}}, {}};
+    return {CameraPosition::Back, {{1280, 720, 60}, {1920, 1080, 60}, {2560, 1440, 60}, {3840, 2160, 60}}, {}};
 }
 
-const std::vector<ModeLimit> kOutput{{720, 60}, {1080, 60}, {2160, 30}};
+const std::vector<ModeLimit> kOutput{{720, 60}, {1080, 60}, {1440, 60}, {2160, 30}};
 
 } // namespace
 
@@ -153,6 +153,7 @@ TEST_CASE("video path: resolution and frame rate are chosen independently") {
     CHECK(usb.resolve({1080, 60}).mode.fps == 60);
     CHECK(usb.resolve({720, 24}).mode.fps == 24);
     CHECK(usb.resolve({2160, 30}).mode.width == 3840);
+    CHECK(usb.resolve({1440, 60}).mode == (SetVideoMode{2560, 1440, 60, Orientation::Landscape, false}));
 }
 
 TEST_CASE("video path: auto favours a stable mode per transport") {
@@ -160,7 +161,6 @@ TEST_CASE("video path: auto favours a stable mode per transport") {
     const VideoPath wifi(iphone_rear(), Transport::WiFi, kOutput);
     CHECK(usb.resolve({}).mode == (SetVideoMode{1920, 1080, 30, Orientation::Landscape, true}));
     CHECK(wifi.resolve({}).mode.height == 720);
-    // Auto resolution with a fixed frame rate picks the largest size that carries it.
     CHECK(wifi.resolve({0, 60}).mode.height == 720);
     CHECK(wifi.resolve({0, 60}).mode.fps == 60);
     // Fixed resolution with Auto frame rate stays at 30.
@@ -172,11 +172,12 @@ TEST_CASE("video path: each limit explains itself") {
     const VideoPath wifi(iphone_rear(), Transport::WiFi, kOutput);
 
     CHECK(usb.check(2160, 30).ok());
-    CHECK(usb.check(2160, 60).limiter == Limiter::Output); // the phone could, the virtual camera can't
-    CHECK(wifi.check(2160).limiter == Limiter::Connection);
-    CHECK(wifi.check(2160).reason == "4K needs a USB connection");
-    CHECK(wifi.check(1080, 60).reason == "60 fps at 1080p needs a USB connection");
+    CHECK(usb.check(2160, 60).limiter == Limiter::Output); // the phone could, the output can't
     CHECK(usb.max_fps(2160) == 30);
+    // Wi-Fi offers the same modes as USB.
+    CHECK(wifi.check(2160, 30).ok());
+    CHECK(wifi.check(1080, 60).ok());
+    CHECK(wifi.check(1440, 60).ok());
 
     const VideoPath front({CameraPosition::Front, {{1920, 1080, 30}}, {}}, Transport::Usb, kOutput);
     CHECK(front.check(1080, 60).limiter == Limiter::Phone);
@@ -184,15 +185,15 @@ TEST_CASE("video path: each limit explains itself") {
 }
 
 TEST_CASE("video path: unavailable choices fall back with a reason") {
-    const VideoPath wifi(iphone_rear(), Transport::WiFi, kOutput);
-    const ResolvedVideo resolved = wifi.resolve({2160, 30});
+    const VideoPath front({CameraPosition::Front, {{1280, 720, 60}, {1920, 1080, 30}}, {}}, Transport::WiFi, kOutput);
+    const ResolvedVideo resolved = front.resolve({2160, 30});
     CHECK(resolved.mode.height == 720);
-    CHECK(resolved.fallback == "4K needs a USB connection");
+    CHECK(resolved.fallback == "This camera can't capture 4K");
 
-    const ResolvedVideo too_fast = wifi.resolve({1080, 60});
+    const ResolvedVideo too_fast = front.resolve({1080, 60});
     CHECK(too_fast.mode.height == 1080);
     CHECK(too_fast.mode.fps == 30);
-    CHECK(!too_fast.fallback.empty());
+    CHECK(too_fast.fallback == "This camera tops out at 30 fps at 1080p");
 }
 
 TEST_CASE("video path: phones without capabilities use their presets") {
@@ -201,8 +202,13 @@ TEST_CASE("video path: phones without capabilities use their presets") {
     const VideoPath path = video_path(old, CameraPosition::Back, Transport::Usb, kOutput);
     CHECK(path.max_fps(1080) == 30);
     CHECK(path.max_fps(2160) == 0);
+    // The limit is the old app, not the camera: say how to get more.
+    CHECK(path.check(2160).reason == "Update Framebird on the iPhone for 4K");
+    CHECK(path.check(1080, 60).reason == "Update Framebird on the iPhone for 60 fps at 1080p");
     CHECK(preset_for(path.resolve({1080, 30}).mode) == QualityPreset::HD1080p30);
     CHECK(preset_for(SetVideoMode{1920, 1080, 60}) == QualityPreset::HD1080p60);
     CHECK(resolution_label(2160) == "4K");
+    CHECK(resolution_label(1440) == "1440p");
+    CHECK(resolution_name(1440) == "QHD");
     CHECK(frame_rate_label(0) == "Auto");
 }

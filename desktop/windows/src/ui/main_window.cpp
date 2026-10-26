@@ -747,14 +747,14 @@ void append_restart_note(HMENU menu, const app::ViewState& view) {
     }
 }
 
-// "4K" when available, otherwise greyed out with the reason, e.g. "4K needs a USB connection".
-void append_choice(HMENU menu, UINT command, const std::wstring& label, const Availability& availability,
-                   bool checked) {
-    // A reason that already names the choice ("4K needs a USB connection") stands on its own.
+// "4K  (UHD)" when available, otherwise greyed out with the reason, e.g. "This camera can't capture 4K".
+// `short_label` is the part a reason may already name ("4K"), in which case the reason stands on its own.
+void append_choice(HMENU menu, UINT command, const std::wstring& label, const std::wstring& short_label,
+                   const Availability& availability, bool checked) {
     const std::wstring reason = to_wide(availability.reason);
-    const std::wstring text = availability.ok()                         ? label
-                              : reason.find(label) != std::wstring::npos ? reason
-                                                                         : std::format(L"{}  —  {}", label, reason);
+    const std::wstring text = availability.ok()                               ? label
+                              : reason.find(short_label) != std::wstring::npos ? reason
+                                                                               : std::format(L"{}  —  {}", label, reason);
     AppendMenuW(menu, MF_STRING | (availability.ok() ? 0 : MF_GRAYED) | (checked ? MF_CHECKED : 0), command,
                 text.c_str());
 }
@@ -771,7 +771,8 @@ void MainWindow::show_resolution_menu() {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     for (size_t i = 0; i < kResolutions.size(); ++i) {
         const uint16_t height = kResolutions[i];
-        append_choice(menu, kResolutionCommandBase + 1 + static_cast<UINT>(i), resolution_text(height),
+        const std::wstring label = std::format(L"{}  ({})", resolution_text(height), to_wide(resolution_name(height)));
+        append_choice(menu, kResolutionCommandBase + 1 + static_cast<UINT>(i), label, resolution_text(height),
                       path.check(height), view_.video.height == height);
     }
     append_restart_note(menu, view_);
@@ -798,8 +799,8 @@ void MainWindow::show_frame_rate_menu() {
     for (size_t i = 0; i < kFrameRates.size(); ++i) {
         const uint16_t fps = kFrameRates[i];
         const Availability availability = path.check(height ? height : path.auto_height(fps), fps);
-        append_choice(menu, kFrameRateCommandBase + 1 + static_cast<UINT>(i), frame_rate_text(fps), availability,
-                      view_.video.fps == fps);
+        append_choice(menu, kFrameRateCommandBase + 1 + static_cast<UINT>(i), frame_rate_text(fps),
+                      frame_rate_text(fps), availability, view_.video.fps == fps);
     }
     append_restart_note(menu, view_);
 

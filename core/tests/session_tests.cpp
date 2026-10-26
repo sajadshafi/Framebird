@@ -151,8 +151,8 @@ TEST_CASE("session: sends the video mode and adjustments before starting") {
     phone.join();
     session.disconnect();
 
-    // Wi-Fi carries 1080p at 30 fps, so the choice is resolved down before it's sent.
-    CHECK(mode.height == 1080 && mode.fps == 30);
+    CHECK(mode.height == 1080 && mode.fps == 60);
+    CHECK(!mode.adaptive);
     const auto at = [&](MessageType type) { return std::ranges::find(received, type) - received.begin(); };
     CHECK(at(MessageType::SetVideoMode) < at(MessageType::StartStream));
     CHECK(at(MessageType::SetControl) < at(MessageType::StartStream));
