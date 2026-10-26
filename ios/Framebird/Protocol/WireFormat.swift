@@ -30,6 +30,7 @@ struct ByteWriter {
     mutating func u16(_ value: UInt16) { withUnsafeBytes(of: value.bigEndian) { data.append(contentsOf: $0) } }
     mutating func u32(_ value: UInt32) { withUnsafeBytes(of: value.bigEndian) { data.append(contentsOf: $0) } }
     mutating func u64(_ value: UInt64) { withUnsafeBytes(of: value.bigEndian) { data.append(contentsOf: $0) } }
+    mutating func i32(_ value: Int32) { u32(UInt32(bitPattern: value)) }
     mutating func bool(_ value: Bool) { u8(value ? 1 : 0) }
     mutating func bytes(_ value: Data) { data.append(value) }
 
@@ -67,6 +68,7 @@ struct ByteReader {
     mutating func u16() throws -> UInt16 { try integer() }
     mutating func u32() throws -> UInt32 { try integer() }
     mutating func u64() throws -> UInt64 { try integer() }
+    mutating func i32() throws -> Int32 { Int32(bitPattern: try u32()) }
 
     mutating func bool() throws -> Bool {
         switch try u8() {

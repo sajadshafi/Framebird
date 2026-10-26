@@ -33,4 +33,7 @@ Pick your development team in Signing & Capabilities, then run on a real iPhone 
 
 - **USB** needs no special code. usbmuxd on the desktop tunnels to this app's listener, and the connection arrives from loopback. That's how `Auto` knows to choose 1080p.
 - **Back-pressure:** if more than about 1.5 MB is waiting to be sent, video frames are dropped (control messages never are), and the stream resumes at the next keyframe.
-- **Heat:** at `serious` thermal state, `Auto` and the 1080p presets step down to 720p and recover when the phone cools.
+- **Heat:** at `serious` thermal state, `Auto` and the 1080p presets step down to 720p and recover when the phone cools. A resolution and frame rate the user fixed on the desktop are kept until the state reaches `critical`.
+- **Capabilities:** `HelloAck` lists, per camera, the sizes the wide-angle camera captures (720p, 1080p, 4K, up to 60 fps) and the adjustments it supports natively. Nothing is simulated in software.
+- **Adjustments** are kept per camera and applied whenever that camera runs: manual ISO uses custom exposure (so exposure compensation has no effect until ISO is back on Auto), white balance locks device gains for a Kelvin value, focus locks the lens position, zoom is digital, and the light is the rear torch at three levels. Switching cameras turns the rear light off.
+- **Orientation:** portrait rotates frames on the capture connection, so the encoder receives upright 1080 × 1920 (for example) pictures.

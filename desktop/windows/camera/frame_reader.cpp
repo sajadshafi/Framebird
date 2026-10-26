@@ -156,7 +156,7 @@ void FrameReader::render(uint8_t* y, uint8_t* uv, size_t pitch, uint32_t width, 
             const uint32_t src_w = slot.width;
             const uint32_t src_h = slot.height;
 
-            if ((sequence & 1) == 0 && src_w >= 2 && src_h >= 2 && src_w <= kMaxWidth && src_h <= kMaxHeight) {
+            if ((sequence & 1) == 0 && src_w >= 2 && src_h >= 2 && size_t{src_w} * src_h <= kMaxPixels) {
                 const uint8_t* src_y = slot_data(view_, index);
                 const uint8_t* src_uv = src_y + size_t{src_w} * src_h;
                 const Rect r = fit(src_w, src_h, width, height);

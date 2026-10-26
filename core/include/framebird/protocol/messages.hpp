@@ -19,6 +19,26 @@ enum class VideoCodec : uint8_t { H264 = 1 };
 
 enum class ThermalState : uint8_t { Nominal = 0, Fair = 1, Serious = 2, Critical = 3 };
 
+enum class Orientation : uint8_t { Landscape = 0, Portrait = 1 };
+
+// Manual camera adjustments. Units of the i32 values on the wire:
+//   Brightness     phone-defined, 0..100
+//   Iso            ISO sensitivity
+//   ExposureBias   hundredths of an EV, relative to automatic exposure
+//   WhiteBalance   colour temperature in Kelvin
+//   Focus          lens position in percent, 0 = nearest, 100 = farthest
+//   Zoom           hundredths of the zoom factor (100 = 1×)
+//   Light          light level, 0 = off, up to the range's max
+enum class CameraControl : uint8_t {
+    Brightness = 0,
+    Iso = 1,
+    ExposureBias = 2,
+    WhiteBalance = 3,
+    Focus = 4,
+    Zoom = 5,
+    Light = 6,
+};
+
 enum class ErrorCode : uint16_t {
     Unknown = 0,
     UnsupportedVersion = 1,
@@ -34,12 +54,51 @@ struct Hello {
     std::string client_id;
 };
 
+// A capture size one camera can deliver, and its highest frame rate there.
+// Sizes are landscape; portrait output swaps them.
+struct ModeCapability {
+    uint16_t width = 0;
+    uint16_t height = 0;
+    uint16_t max_fps = 0;
+
+    bool operator==(const ModeCapability&) const = default;
+};
+
+struct ControlRange {
+    static constexpr uint8_t kHasAuto = 0x01;     // can be left to the camera
+    static constexpr uint8_t kOpticalZoom = 0x02; // Zoom only: part of the range switches lenses
+
+    CameraControl control = CameraControl::Brightness;
+    uint8_t flags = 0;
+    int32_t min = 0;
+    int32_t max = 0;
+    int32_t step = 1;
+    int32_t default_value = 0;
+
+    [[nodiscard]] bool has_auto() const { return (flags & kHasAuto) != 0; }
+    bool operator==(const ControlRange&) const = default;
+};
+
+// What one camera offers. A control the camera can't adjust is left out.
+struct CameraCapabilities {
+    CameraPosition camera = CameraPosition::Back;
+    std::vector<ModeCapability> modes;
+    std::vector<ControlRange> controls;
+
+    [[nodiscard]] const ControlRange* control(CameraControl id) const;
+    bool operator==(const CameraCapabilities&) const = default;
+};
+
 struct HelloAck {
     uint16_t protocol_version = kProtocolVersion;
     std::string device_name;
     std::string device_model;
     std::vector<CameraPosition> cameras;
     std::vector<QualityPreset> presets;
+    // Appended after `presets`; empty from phones that predate it, which only understand presets.
+    std::vector<CameraCapabilities> capabilities;
+
+    [[nodiscard]] const CameraCapabilities* capabilities_for(CameraPosition camera) const;
 };
 
 struct StartStream {
@@ -101,8 +160,45 @@ struct Bye {
     std::string reason;
 };
 
-using Message = std::variant<Hello, HelloAck, StartStream, StopStream, StreamFormat, VideoFrame,
-                             RequestKeyframe, SetCamera, SetQuality, Ping, Pong, DeviceStatus, Error, Bye>;
+// The capture mode to use, replacing `quality`. Width and height are landscape
+// and the phone rotates them for portrait. `adaptive` lets the phone step down
+// under heat because part of the choice was Auto.
+struct SetVideoMode {
+    uint16_t width = 0;
+    uint16_t height = 0;
+    uint16_t fps = 0;
+    Orientation orientation = Orientation::Landscape;
+    bool adaptive = true;
+
+    bool operator==(const SetVideoMode&) const = default;
+};
+
+struct ControlValue {
+    CameraControl control = CameraControl::Brightness;
+    bool automatic = true; // the camera decides; `value` is ignored when setting
+    int32_t value = 0;
+
+    bool operator==(const ControlValue&) const = default;
+};
+
+// Applies to `camera` whenever it's active, so each camera keeps its own adjustments.
+struct SetControl {
+    CameraPosition camera = CameraPosition::Back;
+    ControlValue setting;
+};
+
+// The active camera's current adjustments, sent after it starts and after every
+// SetControl. Automatic controls report the value the camera chose at that moment.
+struct CameraState {
+    CameraPosition camera = CameraPosition::Back;
+    std::vector<ControlValue> controls;
+
+    [[nodiscard]] const ControlValue* control(CameraControl id) const;
+};
+
+using Message = std::variant<Hello, HelloAck, StartStream, StopStream, StreamFormat, VideoFrame, RequestKeyframe,
+                             SetCamera, SetQuality, Ping, Pong, DeviceStatus, Error, Bye, SetVideoMode, SetControl,
+                             CameraState>;
 
 MessageType type_of(const Message& message);
 
@@ -114,6 +210,7 @@ std::optional<Message> decode(const Packet& packet);
 
 std::string_view to_string(MessageType type);
 std::string_view to_string(CameraPosition camera);
+std::string_view to_string(CameraControl control);
 std::string_view to_string(ErrorCode code);
 
 } // namespace framebird::protocol

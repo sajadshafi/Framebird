@@ -32,7 +32,8 @@ These follow directly from the product principles.
 - **One connection, one stream.** A session carries control messages and video on the same socket. TCP gives ordering and back-pressure; the phone drops frames rather than queueing when the socket is slow.
 - **The core knows nothing about UI or OS media APIs.** `core/` depends only on the C++ standard library and sockets, so the Windows and macOS apps share it unchanged. Decoding, rendering, discovery and virtual cameras live in each platform app behind small interfaces.
 - **State is explicit.** `Session` exposes `Idle → Connecting → Ready ⇄ Streaming`, plus `Reconnecting` and `Failed`. The UI renders state and never infers it.
-- **Desired state survives reconnects.** The session remembers whether the user wanted video, which camera and which quality, and replays them after a dropped link. The user doesn't press Start again.
+- **Desired state survives reconnects.** The session remembers whether the user wanted video, which camera, which resolution, frame rate and orientation, and each camera's adjustments, and replays them after a dropped link. The user doesn't press Start again.
+- **Offer only what the whole path delivers.** A resolution or frame rate is offered when the phone captures it, the connection carries it and the desktop output delivers it. Anything else is shown greyed out with the reason, and a choice that stops being possible (say, 4K after switching to Wi-Fi) falls back to Auto with an explanation, never silently.
 
 ## Desktop core (`core/`)
 
@@ -46,7 +47,7 @@ These follow directly from the product principles.
 | `protocol/packet`, `protocol/messages` | Framing and typed messages, `std::variant` based |
 | `protocol/channel` | Thread-safe send and single-reader receive of whole messages over a socket |
 | `session/session` | Desktop connection lifecycle: handshake, heartbeat, reconnect with backoff, commands |
-| `session/quality` | Quality presets and how `Auto` resolves per transport |
+| `session/quality` | `VideoPath`: which resolution and frame-rate combinations the phone, the connection and the desktop output all sustain, how `Auto` resolves, and why a combination is unavailable. Presets for older phones |
 | `video/avc` | AVCC ↔ Annex-B conversion and parameter-set extraction |
 
 ### Threads
@@ -65,21 +66,25 @@ These follow directly from the product principles.
 | `video/` | `H264Decoder` (Media Foundation MFT), `FrameConverter` (NV12 → BGRA), `VideoPipeline`, `FrameStore` |
 | `platform/` | `MdnsBrowser` (Win10+ `DnsServiceBrowse`), COM and HRESULT helpers |
 
-The window follows the interface direction: one compact window with a large preview, a status indicator, a connection chip, a camera selector, a quality menu and one Start/Stop action. Selectors use native popup menus, so they're light and accessible. Controls that don't apply in the current state are hidden.
+The window follows the interface direction: one compact window with a large preview, a status indicator, a connection chip, a camera selector, separate resolution and frame-rate selectors and one Start/Stop action. Selectors use native popup menus, so they're light and accessible. Controls that don't apply in the current state are hidden.
+
+Camera adjustments live in a secondary **Camera controls** window (`ui/camera_controls_panel`), opened from the sliders button or ⋯: orientation, the rear camera's light, and ISO, exposure compensation, white balance, focus and zoom when the active camera supports them, each with its value and an Auto or Reset option. It uses native controls and only reacts to changes, so it costs nothing while idle. Changes go to the phone live; while a slider is dragged they're sent at most every 50 ms.
+
+When delivery stays below 80 % of the stream's frame rate for five seconds, or a choice can't be met, a warning over the preview says so and offers Auto or the next lighter setting.
 
 ## iPhone app (`ios/`)
 
 | Folder | Contents |
 | --- | --- |
 | `App/` | `FramebirdApp`, `AppModel` (composition root and state) |
-| `Camera/` | `CameraCapture`: session configuration, camera switching, preset to format mapping |
+| `Camera/` | `CameraCapture`: session configuration, camera switching, mode to format mapping, orientation, capabilities and native adjustments (ISO, exposure bias, white balance, focus, zoom, torch) |
 | `Encoding/` | `VideoEncoder`: real-time VideoToolbox H.264, keyframe on demand, bitrate per preset |
 | `Transport/` | `StreamServer`: `NWListener` + Bonjour, one client at a time, framing |
 | `Protocol/` | Swift mirror of the wire protocol |
 | `Device/` | `DeviceMonitor`: battery and thermal state |
 | `UI/` | SwiftUI screens: status, local preview, permissions guidance |
 
-The phone keeps the screen awake while streaming and steps quality down when the thermal state reaches `serious`.
+The phone keeps the screen awake while streaming and steps an Auto quality down when the thermal state reaches `serious` (any quality at `critical`).
 
 ## Virtual camera
 
@@ -97,9 +102,9 @@ The virtual camera is a `FrameSink`, so it receives the same decoded frames as t
 └─────────────────────────────┘               └───────────────────────────────────┘
 ```
 
-- **`FramebirdCamera.dll`** (`desktop/windows/camera/`) is a COM media source with one NV12 stream, offered at 1080p, 720p and 360p, 30 fps. Frame Server loads it whenever an app opens the camera.
+- **`FramebirdCamera.dll`** (`desktop/windows/camera/`) is a COM media source with one NV12 stream. It offers the modes in `kOutputModes` (`src/vcam/shared_frames.h`): 1080p, 720p and 360p at 30 fps first, then 4K at 30 fps and 1080p and 720p at 60 fps. The app derives its output limits from the same table, so the quality menus never offer more than other apps can receive. Portrait video is delivered upright with bars at the sides. Frame Server loads the DLL whenever an app opens the camera.
 - **`VirtualCamera`** (`src/vcam/`) calls `MFCreateVirtualCamera` with session lifetime: the camera appears while Framebird runs and disappears when it exits. The name is the user's choice (⋯ → Rename camera), stored in `HKCU\Software\BirdsCode\Framebird`. Renaming re-creates the device under the new name.
-- **Frames** travel through the named section `Global\FramebirdCameraFrames`, because Frame Server runs as a service in session 0. Only services may create `Global\` objects, so the media source creates it and the app opens it. The app writes each decoded picture into the slot the source isn't reading; a per-slot sequence number detects torn reads. The layout is in `src/vcam/shared_frames.h`.
+- **Frames** travel through the named section `Global\FramebirdCameraFrames.v2` (two 4K NV12 slots), because Frame Server runs as a service in session 0. Only services may create `Global\` objects, so the media source creates it and the app opens it. The app writes each decoded picture into the slot the source isn't reading; a per-slot sequence number detects torn reads. The layout is in `src/vcam/shared_frames.h`.
 - **Idle picture:** without a frame in the last 1.5 s (Framebird stopped, or not streaming), the source sends a dark frame with the Framebird lens mark, so apps never freeze or error.
 - **One-time setup:** a virtual camera source must be registered machine-wide, so the first launch offers to set it up. `Framebird.exe --install-camera` runs elevated, copies the DLL to `%ProgramData%\Framebird` (readable by Frame Server, writable only by administrators) and registers its CLSID in `HKLM`. `--uninstall-camera` reverses it.
 

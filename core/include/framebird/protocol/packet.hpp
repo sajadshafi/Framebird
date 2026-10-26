@@ -32,6 +32,9 @@ enum class MessageType : uint8_t {
     DeviceStatus = 12,
     Error = 13,
     Bye = 14,
+    SetVideoMode = 15,
+    SetControl = 16,
+    CameraState = 17,
 };
 
 struct PacketHeader {

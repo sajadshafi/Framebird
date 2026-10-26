@@ -85,7 +85,8 @@ private struct StatusCard: View {
         case .connected:
             return "Choose Start camera on your computer to begin."
         case let .streaming(_, mode, overUSB):
-            return "\(mode.height)p · \(mode.fps) fps over \(overUSB ? "USB" : "Wi-Fi"). Keep this app open."
+            let shape = mode.isPortrait ? ", portrait" : ""
+            return "\(mode.label) · \(mode.fps) fps\(shape) over \(overUSB ? "USB" : "Wi-Fi"). Keep this app open."
         case let .failed(message):
             return message
         }

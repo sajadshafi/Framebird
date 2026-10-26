@@ -27,16 +27,30 @@ inline constexpr wchar_t kMediaSourceClsidString[] = L"{52B9309E-4F05-4178-B412-
 inline constexpr wchar_t kMediaSourceDllName[] = L"FramebirdCamera.dll";
 inline constexpr wchar_t kDefaultCameraName[] = L"Framebird Camera";
 
-inline constexpr wchar_t kSectionName[] = L"Global\\FramebirdCameraFrames";
+// Versioned, so an app and a media source from different releases never share
+// a section with a different layout.
+inline constexpr wchar_t kSectionName[] = L"Global\\FramebirdCameraFrames.v2";
 
 inline constexpr uint32_t kMagic = 0x46424346; // "FCBF"
-inline constexpr uint32_t kVersion = 1;
+inline constexpr uint32_t kVersion = 2;
 
-// The phone sends at most 1080p.
-inline constexpr uint32_t kMaxWidth = 1920;
-inline constexpr uint32_t kMaxHeight = 1080;
+// What the camera offers other apps, in this order; the first is the default.
+// 30 fps comes first so apps that take the first match stay light. The app only
+// offers the phone modes this list can deliver (see Application).
+struct OutputMode {
+    uint32_t width;
+    uint32_t height;
+    uint32_t fps;
+};
 
-inline constexpr size_t kSlotBytes = size_t{kMaxWidth} * kMaxHeight * 3 / 2;
+inline constexpr OutputMode kOutputModes[] = {
+    {1920, 1080, 30}, {1280, 720, 30}, {640, 360, 30}, {3840, 2160, 30}, {1920, 1080, 60}, {1280, 720, 60},
+};
+
+// The largest picture the app publishes: 4K, landscape or portrait.
+inline constexpr size_t kMaxPixels = size_t{3840} * 2160;
+
+inline constexpr size_t kSlotBytes = kMaxPixels * 3 / 2;
 inline constexpr size_t kHeaderBytes = 4096;
 inline constexpr size_t kSectionBytes = kHeaderBytes + 2 * kSlotBytes;
 

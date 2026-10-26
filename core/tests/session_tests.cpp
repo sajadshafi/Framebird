@@ -115,6 +115,50 @@ TEST_CASE("session: handshake, stream, and reconnect replays streaming") {
     }
 }
 
+TEST_CASE("session: sends the video mode and adjustments before starting") {
+    net::Listener listener = net::Listener::bind_tcp(0, net::BindScope::Loopback);
+    std::vector<MessageType> received;
+    SetVideoMode mode;
+    std::thread phone([&] {
+        try {
+            MessageChannel channel(listener.accept());
+            for (;;) {
+                auto message = channel.receive(2s);
+                if (!message) {
+                    return;
+                }
+                received.push_back(type_of(*message));
+                if (std::holds_alternative<Hello>(*message)) {
+                    HelloAck ack{kProtocolVersion, "Test iPhone", "iPhone15,2", {CameraPosition::Back}, {}};
+                    ack.capabilities = {{CameraPosition::Back, {{1920, 1080, 60}}, {}}};
+                    channel.send(ack);
+                } else if (const auto* set = std::get_if<SetVideoMode>(&*message)) {
+                    mode = *set;
+                } else if (std::holds_alternative<StartStream>(*message)) {
+                    return;
+                }
+            }
+        } catch (const std::exception&) {
+        }
+    });
+
+    RecordingObserver observer;
+    Session session(fast_options(), observer);
+    session.set_video({1080, 60, Orientation::Landscape});
+    session.set_control(CameraPosition::Back, {CameraControl::Zoom, false, 150});
+    session.start_stream();
+    session.connect(loopback(listener.port()));
+    phone.join();
+    session.disconnect();
+
+    // Wi-Fi carries 1080p at 30 fps, so the choice is resolved down before it's sent.
+    CHECK(mode.height == 1080 && mode.fps == 30);
+    const auto at = [&](MessageType type) { return std::ranges::find(received, type) - received.begin(); };
+    CHECK(at(MessageType::SetVideoMode) < at(MessageType::StartStream));
+    CHECK(at(MessageType::SetControl) < at(MessageType::StartStream));
+    CHECK(at(MessageType::StartStream) < std::ssize(received));
+}
+
 TEST_CASE("session: gives up after the retry budget when nothing listens") {
     uint16_t closed_port = 0;
     {

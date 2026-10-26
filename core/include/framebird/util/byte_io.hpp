@@ -26,6 +26,7 @@ public:
     void u16(uint16_t value);
     void u32(uint32_t value);
     void u64(uint64_t value);
+    void i32(int32_t value) { u32(static_cast<uint32_t>(value)); } // two's complement
     void boolean(bool value) { u8(value ? 1 : 0); }
 
     // Raw bytes with no length prefix.
@@ -51,6 +52,7 @@ public:
     uint16_t u16();
     uint32_t u32();
     uint64_t u64();
+    int32_t i32() { return static_cast<int32_t>(u32()); }
     bool boolean();
 
     std::span<const uint8_t> bytes(size_t count);

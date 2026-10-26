@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace framebird::app {
@@ -8,6 +9,10 @@ namespace framebird::app {
 struct Settings {
     std::wstring camera_name;          // empty: the default name
     bool camera_setup_declined = false; // don't offer the one-time setup on launch again
+    // Resolution, frame rate (0: Auto) and orientation (0: landscape, 1: portrait).
+    uint32_t video_height = 0;
+    uint32_t video_fps = 0;
+    uint32_t orientation = 0;
 
     static Settings load();
     void save() const;

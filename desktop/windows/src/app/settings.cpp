@@ -9,6 +9,22 @@ namespace {
 constexpr wchar_t kKey[] = L"Software\\BirdsCode\\Framebird";
 constexpr wchar_t kCameraName[] = L"CameraName";
 constexpr wchar_t kCameraSetupDeclined[] = L"CameraSetupDeclined";
+constexpr wchar_t kVideoHeight[] = L"VideoHeight";
+constexpr wchar_t kVideoFps[] = L"VideoFps";
+constexpr wchar_t kOrientation[] = L"Orientation";
+
+uint32_t load_dword(const wchar_t* name, uint32_t fallback) {
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, kKey, name, RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS
+               ? value
+               : fallback;
+}
+
+void save_dword(HKEY key, const wchar_t* name, uint32_t value) {
+    const DWORD data = value;
+    RegSetValueExW(key, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&data), sizeof(data));
+}
 
 } // namespace
 
@@ -21,12 +37,10 @@ Settings Settings::load() {
         settings.camera_name = name;
     }
 
-    DWORD declined = 0;
-    size = sizeof(declined);
-    if (RegGetValueW(HKEY_CURRENT_USER, kKey, kCameraSetupDeclined, RRF_RT_REG_DWORD, nullptr, &declined, &size) ==
-        ERROR_SUCCESS) {
-        settings.camera_setup_declined = declined != 0;
-    }
+    settings.camera_setup_declined = load_dword(kCameraSetupDeclined, 0) != 0;
+    settings.video_height = load_dword(kVideoHeight, 0);
+    settings.video_fps = load_dword(kVideoFps, 0);
+    settings.orientation = load_dword(kOrientation, 0);
     return settings;
 }
 
@@ -37,9 +51,10 @@ void Settings::save() const {
     }
     RegSetValueExW(key, kCameraName, 0, REG_SZ, reinterpret_cast<const BYTE*>(camera_name.c_str()),
                    static_cast<DWORD>((camera_name.size() + 1) * sizeof(wchar_t)));
-    const DWORD declined = camera_setup_declined ? 1 : 0;
-    RegSetValueExW(key, kCameraSetupDeclined, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&declined),
-                   sizeof(declined));
+    save_dword(key, kCameraSetupDeclined, camera_setup_declined ? 1 : 0);
+    save_dword(key, kVideoHeight, video_height);
+    save_dword(key, kVideoFps, video_fps);
+    save_dword(key, kOrientation, orientation);
     RegCloseKey(key);
 }
 

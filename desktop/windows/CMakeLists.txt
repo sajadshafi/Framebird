@@ -6,6 +6,7 @@ add_executable(Framebird WIN32
     src/app/device_directory.cpp
     src/app/settings.cpp
     src/platform/mdns_browser.cpp
+    src/ui/camera_controls_panel.cpp
     src/ui/camera_name_dialog.cpp
     src/ui/canvas.cpp
     src/ui/main_window.cpp
@@ -28,7 +29,7 @@ target_include_directories(Framebird PRIVATE
 
 target_link_libraries(Framebird PRIVATE
     framebird::core
-    d2d1 dwrite dwmapi dnsapi
+    d2d1 dwrite dwmapi dnsapi comctl32
     mfplat mfuuid wmcodecdspuuid
     ole32 shell32 advapi32 avrt
 )

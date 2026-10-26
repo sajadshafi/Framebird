@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace framebird {
 
@@ -59,6 +60,7 @@ public:
     virtual void on_state_changed(SessionState /*state*/, const std::string& /*detail*/) {}
     virtual void on_device_info(const protocol::HelloAck& /*info*/) {}
     virtual void on_stream_format(const protocol::StreamFormat& /*format*/) {}
+    virtual void on_camera_state(const protocol::CameraState& /*state*/) {}
     virtual void on_video_frame(const protocol::VideoFrame& /*frame*/) {}
     virtual void on_device_status(const protocol::DeviceStatus& /*status*/) {}
     virtual void on_stats(const SessionStats& /*stats*/) {}
@@ -72,6 +74,9 @@ struct SessionOptions {
     std::chrono::milliseconds heartbeat_interval{1000};
     std::chrono::milliseconds link_timeout{5000};
     int max_reconnect_attempts = 8;
+    // What this desktop delivers to its preview and to other apps. Together with
+    // the phone and the connection it decides which video modes are offered.
+    std::vector<ModeLimit> output_limits{{720, 60}, {1080, 60}};
 };
 
 // Opens the byte stream to a device. Injectable so tests can use loopback.
@@ -81,8 +86,8 @@ using Connector = std::function<net::Socket(const DeviceEndpoint&, std::chrono::
 Connector default_connector();
 
 // The desktop side of one phone connection: handshake, heartbeat, commands and
-// automatic reconnection. The user's intent (streaming or not, camera, quality)
-// is remembered and replayed after every reconnect.
+// automatic reconnection. The user's intent (streaming or not, camera, video
+// mode, camera adjustments) is remembered and replayed after every reconnect.
 class Session {
 public:
     Session(SessionOptions options, SessionObserver& observer, Connector connector = default_connector());
@@ -98,14 +103,16 @@ public:
     void start_stream();
     void stop_stream();
     void set_camera(protocol::CameraPosition camera);
-    void set_quality(protocol::QualityPreset quality);
+    void set_video(const VideoChoice& video);
+    // Remembered per camera and applied whenever that camera is active.
+    void set_control(protocol::CameraPosition camera, const protocol::ControlValue& setting);
     void request_keyframe();
 
     [[nodiscard]] SessionState state() const;
     [[nodiscard]] std::optional<DeviceEndpoint> endpoint() const;
     [[nodiscard]] bool wants_streaming() const;
     [[nodiscard]] protocol::CameraPosition camera() const;
-    [[nodiscard]] protocol::QualityPreset quality() const;
+    [[nodiscard]] VideoChoice video() const;
 
 private:
     enum class LinkEnd { Retry, GiveUp, Stopped };
@@ -117,6 +124,9 @@ private:
                                           std::string& detail);
     void handshake(protocol::MessageChannel& channel, std::stop_token stop);
     void apply_desired_state(protocol::MessageChannel& channel);
+    // SetVideoMode for the current choice, or SetQuality for phones that only know presets.
+    [[nodiscard]] protocol::Message video_message_locked() const;
+    [[nodiscard]] protocol::StartStream start_message_locked() const;
     void update_stats(uint64_t now_us);
 
     void stop_worker();
@@ -136,7 +146,10 @@ private:
     std::shared_ptr<protocol::MessageChannel> channel_;
     bool want_streaming_ = false;
     protocol::CameraPosition camera_ = protocol::CameraPosition::Back;
-    protocol::QualityPreset quality_ = protocol::QualityPreset::Auto;
+    VideoChoice video_;
+    std::vector<protocol::SetControl> controls_; // one per camera and control
+    std::optional<protocol::HelloAck> device_;   // from the last handshake
+    std::string device_id_;                       // endpoint id the two above belong to
 
     // Worker-thread-only bookkeeping.
     uint64_t last_received_us_ = 0;

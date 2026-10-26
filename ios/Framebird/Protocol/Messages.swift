@@ -16,6 +16,65 @@ enum ThermalLevel: UInt8 {
     case nominal = 0, fair, serious, critical
 }
 
+enum Orientation: UInt8 {
+    case landscape = 0
+    case portrait = 1
+}
+
+/// Manual camera adjustments. Value units match docs/protocol.md: ISO, hundredths of an EV,
+/// Kelvin, lens position in percent, hundredths of the zoom factor, light level.
+enum CameraControl: UInt8, CaseIterable {
+    case brightness = 0
+    case iso = 1
+    case exposureBias = 2
+    case whiteBalance = 3
+    case focus = 4
+    case zoom = 5
+    case light = 6
+}
+
+/// A capture size (landscape) and its highest frame rate.
+struct ModeCapability: Equatable {
+    var width: UInt16
+    var height: UInt16
+    var maxFPS: UInt16
+}
+
+struct ControlRange: Equatable {
+    static let hasAuto: UInt8 = 0x01
+    static let opticalZoom: UInt8 = 0x02
+
+    var control: CameraControl
+    var flags: UInt8
+    var min: Int32
+    var max: Int32
+    var step: Int32
+    var defaultValue: Int32
+}
+
+/// What one camera offers. Controls it can't adjust are left out.
+struct CameraCapabilities: Equatable {
+    var camera: CameraPosition
+    var modes: [ModeCapability]
+    var controls: [ControlRange]
+}
+
+struct ControlValue: Equatable {
+    var control: CameraControl
+    var automatic: Bool
+    var value: Int32
+}
+
+/// The capture mode the desktop asks for. Width and height are landscape; portrait swaps them.
+/// `adaptive` means part of it was Auto, so heat may step it down.
+struct VideoModeRequest: Equatable {
+    var width: UInt16
+    var height: UInt16
+    var fps: UInt16
+    var orientation: Orientation
+    var adaptive: Bool
+}
+
 enum RemoteErrorCode: UInt16 {
     case unknown = 0
     case unsupportedVersion = 1
@@ -29,7 +88,7 @@ enum RemoteErrorCode: UInt16 {
 enum Message {
     case hello(protocolVersion: UInt16, clientName: String, clientID: String)
     case helloAck(protocolVersion: UInt16, deviceName: String, deviceModel: String,
-                  cameras: [CameraPosition], presets: [QualityPreset])
+                  cameras: [CameraPosition], presets: [QualityPreset], capabilities: [CameraCapabilities])
     case startStream(camera: CameraPosition, quality: QualityPreset)
     case stopStream
     case streamFormat(width: UInt16, height: UInt16, fps: UInt16, sps: Data, pps: Data)
@@ -42,6 +101,9 @@ enum Message {
     case deviceStatus(batteryPercent: UInt8, charging: Bool, thermal: ThermalLevel)
     case error(RemoteErrorCode, String)
     case bye(reason: String)
+    case setVideoMode(VideoModeRequest)
+    case setControl(camera: CameraPosition, setting: ControlValue)
+    case cameraState(camera: CameraPosition, controls: [ControlValue])
 
     private static let h264Codec: UInt8 = 1
     private static let keyframeFlag: UInt8 = 0x01
@@ -62,6 +124,9 @@ enum Message {
         case .deviceStatus: return 12
         case .error: return 13
         case .bye: return 14
+        case .setVideoMode: return 15
+        case .setControl: return 16
+        case .cameraState: return 17
         }
     }
 
@@ -71,10 +136,21 @@ enum Message {
         switch self {
         case let .hello(version, name, id):
             w.u16(version); w.string(name); w.string(id)
-        case let .helloAck(version, name, model, cameras, presets):
+        case let .helloAck(version, name, model, cameras, presets, capabilities):
             w.u16(version); w.string(name); w.string(model)
             w.u8(UInt8(cameras.count)); cameras.forEach { w.u8($0.rawValue) }
             w.u8(UInt8(presets.count)); presets.forEach { w.u8($0.rawValue) }
+            w.u8(UInt8(capabilities.count))
+            for camera in capabilities {
+                w.u8(camera.camera.rawValue)
+                w.u8(UInt8(camera.modes.count))
+                camera.modes.forEach { w.u16($0.width); w.u16($0.height); w.u16($0.maxFPS) }
+                w.u8(UInt8(camera.controls.count))
+                for range in camera.controls {
+                    w.u8(range.control.rawValue); w.u8(range.flags)
+                    w.i32(range.min); w.i32(range.max); w.i32(range.step); w.i32(range.defaultValue)
+                }
+            }
         case let .startStream(camera, quality):
             w.u8(camera.rawValue); w.u8(quality.rawValue)
         case let .streamFormat(width, height, fps, sps, pps):
@@ -93,10 +169,22 @@ enum Message {
             w.u16(code.rawValue); w.string(message)
         case let .bye(reason):
             w.string(reason)
+        case let .setVideoMode(mode):
+            w.u16(mode.width); w.u16(mode.height); w.u16(mode.fps)
+            w.u8(mode.orientation.rawValue); w.bool(mode.adaptive)
+        case let .setControl(camera, setting):
+            w.u8(camera.rawValue); Self.write(setting, to: &w)
+        case let .cameraState(camera, controls):
+            w.u8(camera.rawValue)
+            w.u8(UInt8(controls.count)); controls.forEach { Self.write($0, to: &w) }
         case .stopStream, .requestKeyframe:
             break
         }
         return PacketFramer.frame(type: typeCode, payload: w.data)
+    }
+
+    private static func write(_ value: ControlValue, to w: inout ByteWriter) {
+        w.u8(value.control.rawValue); w.bool(value.automatic); w.i32(value.value)
     }
 
     /// Decodes a payload. Returns nil for unknown types so newer peers stay compatible.
@@ -111,6 +199,13 @@ enum Message {
             guard let value = QualityPreset(rawValue: try r.u8()) else { throw WireError.invalidValue }
             return value
         }
+        func control() throws -> CameraControl {
+            guard let value = CameraControl(rawValue: try r.u8()) else { throw WireError.invalidValue }
+            return value
+        }
+        func controlValue() throws -> ControlValue {
+            ControlValue(control: try control(), automatic: try r.bool(), value: try r.i32())
+        }
 
         switch type {
         case 1: return .hello(protocolVersion: try r.u16(), clientName: try r.string(), clientID: try r.string())
@@ -118,8 +213,9 @@ enum Message {
             let version = try r.u16(), name = try r.string(), model = try r.string()
             let cameras = try (0 ..< Int(try r.u8())).map { _ in try camera() }
             let presets = try (0 ..< Int(try r.u8())).map { _ in try quality() }
+            // The desktop never receives HelloAck, so capabilities aren't decoded here.
             return .helloAck(protocolVersion: version, deviceName: name, deviceModel: model,
-                             cameras: cameras, presets: presets)
+                             cameras: cameras, presets: presets, capabilities: [])
         case 3: return .startStream(camera: try camera(), quality: try quality())
         case 4: return .stopStream
         case 5:
@@ -140,6 +236,15 @@ enum Message {
                                  thermal: ThermalLevel(rawValue: try r.u8()) ?? .nominal)
         case 13: return .error(RemoteErrorCode(rawValue: try r.u16()) ?? .unknown, try r.string())
         case 14: return .bye(reason: try r.string())
+        case 15:
+            let width = try r.u16(), height = try r.u16(), fps = try r.u16()
+            guard let orientation = Orientation(rawValue: try r.u8()) else { throw WireError.invalidValue }
+            return .setVideoMode(VideoModeRequest(width: width, height: height, fps: fps,
+                                                  orientation: orientation, adaptive: try r.bool()))
+        case 16: return .setControl(camera: try camera(), setting: try controlValue())
+        case 17:
+            let position = try camera()
+            return .cameraState(camera: position, controls: try (0 ..< Int(try r.u8())).map { _ in try controlValue() })
         default: return nil
         }
     }

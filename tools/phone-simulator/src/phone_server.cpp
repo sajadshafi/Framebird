@@ -7,6 +7,7 @@
 #include <framebird/util/log.hpp>
 #include <framebird/video/avc.hpp>
 
+#include <algorithm>
 #include <chrono>
 
 namespace framebird::sim {
@@ -17,6 +18,37 @@ using namespace protocol;
 namespace {
 
 constexpr auto kStatusInterval = 5s;
+
+// Roughly what a recent iPhone offers: 4K at 60 fps on the rear camera, 4K at 30 on the front.
+std::vector<CameraCapabilities> simulated_capabilities() {
+    constexpr uint8_t kAuto = ControlRange::kHasAuto;
+    return {
+        {CameraPosition::Back,
+         {{1280, 720, 60}, {1920, 1080, 60}, {3840, 2160, 60}},
+         {{CameraControl::Iso, kAuto, 32, 3072, 1, 100},
+          {CameraControl::ExposureBias, 0, -800, 800, 10, 0},
+          {CameraControl::WhiteBalance, kAuto, 2500, 8000, 50, 5000},
+          {CameraControl::Focus, kAuto, 0, 100, 1, 50},
+          {CameraControl::Zoom, 0, 100, 1000, 10, 100},
+          {CameraControl::Light, 0, 0, 3, 1, 0}}},
+        {CameraPosition::Front,
+         {{1280, 720, 60}, {1920, 1080, 60}, {3840, 2160, 30}},
+         {{CameraControl::Iso, kAuto, 32, 2048, 1, 100},
+          {CameraControl::ExposureBias, 0, -800, 800, 10, 0},
+          {CameraControl::WhiteBalance, kAuto, 2500, 8000, 50, 5000},
+          {CameraControl::Zoom, 0, 100, 500, 10, 100}}},
+    };
+}
+
+// What an automatic control would read right now.
+int32_t automatic_reading(CameraControl control) {
+    switch (control) {
+    case CameraControl::Iso: return 320;
+    case CameraControl::WhiteBalance: return 4650;
+    case CameraControl::Focus: return 42;
+    default: return 0;
+    }
+}
 
 uint32_t bitrate_for(const VideoMode& mode) {
     // Roughly what the iPhone app targets: ~0.07 bits per pixel per frame.
@@ -74,6 +106,33 @@ PhoneServer::StreamSettings PhoneServer::settings() const {
     return settings_;
 }
 
+CameraState PhoneServer::camera_state() const {
+    const StreamSettings s = settings();
+    CameraState state{s.camera, {}};
+    for (const CameraCapabilities& camera : simulated_capabilities()) {
+        if (camera.camera != s.camera) {
+            continue;
+        }
+        for (const ControlRange& range : camera.controls) {
+            ControlValue value{range.control, range.has_auto(), range.default_value};
+            const auto set = std::ranges::find_if(s.controls, [&](const SetControl& c) {
+                return c.camera == s.camera && c.setting.control == range.control;
+            });
+            if (set != s.controls.end()) {
+                value = set->setting;
+                if (!value.automatic) {
+                    value.value = std::clamp(value.value, range.min, range.max);
+                }
+            }
+            if (value.automatic) {
+                value.value = automatic_reading(range.control);
+            }
+            state.controls.push_back(value);
+        }
+    }
+    return state;
+}
+
 void PhoneServer::serve(net::Socket socket) {
     log_info("desktop connected");
     MessageChannel channel(std::move(socket));
@@ -93,7 +152,8 @@ void PhoneServer::serve(net::Socket socket) {
                                   "Simulator",
                                   {CameraPosition::Back, CameraPosition::Front},
                                   {QualityPreset::Auto, QualityPreset::HD720p30, QualityPreset::HD1080p30,
-                                   QualityPreset::HD1080p60}});
+                                   QualityPreset::HD1080p60},
+                                  simulated_capabilities()});
         } else if (const auto* start = std::get_if<StartStream>(&*message)) {
             update([&](StreamSettings& s) {
                 s.streaming = true;
@@ -101,6 +161,28 @@ void PhoneServer::serve(net::Socket socket) {
                 s.quality = start->quality;
                 ++s.generation;
             });
+            channel.send(camera_state());
+        } else if (const auto* mode = std::get_if<SetVideoMode>(&*message)) {
+            log_info("video mode {}x{} @ {} fps{}{}", mode->width, mode->height, mode->fps,
+                     mode->orientation == Orientation::Portrait ? ", portrait" : "", mode->adaptive ? ", adaptive" : "");
+            update([&](StreamSettings& s) {
+                if (s.mode != *mode) {
+                    s.mode = *mode;
+                    ++s.generation;
+                }
+            });
+        } else if (const auto* control = std::get_if<SetControl>(&*message)) {
+            log_info("{} {}: {}", to_string(control->camera), to_string(control->setting.control),
+                     control->setting.automatic ? "auto" : std::to_string(control->setting.value));
+            update([&](StreamSettings& s) {
+                std::erase_if(s.controls, [&](const SetControl& c) {
+                    return c.camera == control->camera && c.setting.control == control->setting.control;
+                });
+                s.controls.push_back(*control);
+            });
+            if (settings().streaming && settings().camera == control->camera) {
+                channel.send(camera_state());
+            }
         } else if (std::holds_alternative<StopStream>(*message)) {
             update([](StreamSettings& s) { s.streaming = false; });
         } else if (const auto* camera = std::get_if<SetCamera>(&*message)) {
@@ -108,6 +190,9 @@ void PhoneServer::serve(net::Socket socket) {
                 s.camera = camera->camera;
                 ++s.generation;
             });
+            if (settings().streaming) {
+                channel.send(camera_state());
+            }
         } else if (const auto* quality = std::get_if<SetQuality>(&*message)) {
             update([&](StreamSettings& s) {
                 s.quality = quality->quality;
@@ -156,8 +241,15 @@ void PhoneServer::stream_loop(std::stop_token stop, MessageChannel& channel) {
             }
 
             if (s.generation != built_generation) {
-                // The simulator behaves like a Wi-Fi phone, so Auto means 720p.
-                mode = video_mode_for(s.quality, Transport::WiFi);
+                if (s.mode) {
+                    // Portrait swaps the landscape size the desktop asks for.
+                    const bool portrait = s.mode->orientation == Orientation::Portrait;
+                    mode = {portrait ? s.mode->height : s.mode->width, portrait ? s.mode->width : s.mode->height,
+                            s.mode->fps};
+                } else {
+                    // The simulator behaves like a Wi-Fi phone, so Auto means 720p.
+                    mode = video_mode_for(s.quality, Transport::WiFi);
+                }
                 encoder = std::make_unique<H264Encoder>(mode.width, mode.height, mode.fps, bitrate_for(mode));
                 built_generation = s.generation;
                 format_sent = false;

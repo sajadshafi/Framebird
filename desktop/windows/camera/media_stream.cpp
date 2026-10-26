@@ -1,5 +1,7 @@
 #include "media_stream.h"
 
+#include "vcam/shared_frames.h"
+
 #include <ksmedia.h>
 #include <mferror.h>
 
@@ -12,19 +14,12 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr UINT32 kFrameRate = 30;
+constexpr UINT32 kDefaultFrameRate = 30;
 constexpr DWORD kSampleCount = 10;
 
-struct Size {
-    UINT32 width;
-    UINT32 height;
-};
-
-// Offered largest first; the first is the default. Every size is 16:9 like the
-// phone's picture, so apps that pick any of them see no bars.
-constexpr std::array kSizes{Size{1920, 1080}, Size{1280, 720}, Size{640, 360}};
-
-HRESULT make_media_type(Size size, IMFMediaType** type) {
+// Every size is 16:9 like the phone's landscape picture, so apps that pick any
+// of them see no bars. Portrait video is shown upright with bars at the sides.
+HRESULT make_media_type(const OutputMode& size, IMFMediaType** type) {
     ComPtr<IMFMediaType> nv12;
     FB_RETURN_IF_FAILED(MFCreateMediaType(&nv12));
     nv12->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
@@ -34,9 +29,9 @@ HRESULT make_media_type(Size size, IMFMediaType** type) {
     nv12->SetUINT32(MF_MT_FIXED_SIZE_SAMPLES, TRUE);
     nv12->SetUINT32(MF_MT_DEFAULT_STRIDE, size.width);
     nv12->SetUINT32(MF_MT_SAMPLE_SIZE, size.width * size.height * 3 / 2);
-    nv12->SetUINT32(MF_MT_AVG_BITRATE, size.width * size.height * 12 * kFrameRate);
+    nv12->SetUINT32(MF_MT_AVG_BITRATE, size.width * size.height * 12 * size.fps);
     MFSetAttributeSize(nv12.Get(), MF_MT_FRAME_SIZE, size.width, size.height);
-    MFSetAttributeRatio(nv12.Get(), MF_MT_FRAME_RATE, kFrameRate, 1);
+    MFSetAttributeRatio(nv12.Get(), MF_MT_FRAME_RATE, size.fps, 1);
     MFSetAttributeRatio(nv12.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     *type = nv12.Detach();
     return S_OK;
@@ -61,10 +56,10 @@ MediaStream::~MediaStream() {
 HRESULT MediaStream::RuntimeClassInitialize(IMFMediaSource* source, DWORD stream_id) {
     source_ = source;
 
-    std::array<IMFMediaType*, kSizes.size()> types{};
+    std::array<IMFMediaType*, std::size(kOutputModes)> types{};
     HRESULT hr = S_OK;
-    for (size_t i = 0; i < kSizes.size() && SUCCEEDED(hr); ++i) {
-        hr = make_media_type(kSizes[i], &types[i]);
+    for (size_t i = 0; i < types.size() && SUCCEEDED(hr); ++i) {
+        hr = make_media_type(kOutputModes[i], &types[i]);
     }
     if (SUCCEEDED(hr)) {
         hr = MFCreateStreamDescriptor(stream_id, static_cast<DWORD>(types.size()), types.data(), &descriptor_);
@@ -304,7 +299,7 @@ HRESULT MediaStream::start_locked(IMFMediaType* type, bool send_event) {
             allocator_ = own;
         }
         FB_RETURN_IF_FAILED(MFGetAttributeSize(type_.Get(), MF_MT_FRAME_SIZE, &width_, &height_));
-        UINT32 numerator = kFrameRate;
+        UINT32 numerator = kDefaultFrameRate;
         UINT32 denominator = 1;
         MFGetAttributeRatio(type_.Get(), MF_MT_FRAME_RATE, &numerator, &denominator);
         frame_duration_ = numerator ? 10'000'000LL * std::max<UINT32>(denominator, 1) / numerator : 333'333;

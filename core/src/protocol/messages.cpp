@@ -2,6 +2,7 @@
 
 #include "framebird/util/byte_io.hpp"
 
+#include <algorithm>
 #include <format>
 
 namespace framebird::protocol {
@@ -29,6 +30,69 @@ CameraPosition read_camera(ByteReader& reader) {
 
 QualityPreset read_quality(ByteReader& reader) {
     return read_enum(reader, QualityPreset::HD1080p60);
+}
+
+CameraControl read_control(ByteReader& reader) {
+    return read_enum(reader, CameraControl::Light);
+}
+
+void write_capabilities(ByteWriter& w, const std::vector<CameraCapabilities>& cameras) {
+    w.u8(static_cast<uint8_t>(cameras.size()));
+    for (const auto& camera : cameras) {
+        w.u8(static_cast<uint8_t>(camera.camera));
+        w.u8(static_cast<uint8_t>(camera.modes.size()));
+        for (const auto& mode : camera.modes) {
+            w.u16(mode.width);
+            w.u16(mode.height);
+            w.u16(mode.max_fps);
+        }
+        w.u8(static_cast<uint8_t>(camera.controls.size()));
+        for (const auto& range : camera.controls) {
+            w.u8(static_cast<uint8_t>(range.control));
+            w.u8(range.flags);
+            w.i32(range.min);
+            w.i32(range.max);
+            w.i32(range.step);
+            w.i32(range.default_value);
+        }
+    }
+}
+
+std::vector<CameraCapabilities> read_capabilities(ByteReader& r) {
+    std::vector<CameraCapabilities> cameras(r.u8());
+    for (auto& camera : cameras) {
+        camera.camera = read_camera(r);
+        camera.modes.resize(r.u8());
+        for (auto& mode : camera.modes) {
+            mode.width = r.u16();
+            mode.height = r.u16();
+            mode.max_fps = r.u16();
+        }
+        camera.controls.resize(r.u8());
+        for (auto& range : camera.controls) {
+            range.control = read_control(r);
+            range.flags = r.u8();
+            range.min = r.i32();
+            range.max = r.i32();
+            range.step = r.i32();
+            range.default_value = r.i32();
+        }
+    }
+    return cameras;
+}
+
+void write_control_value(ByteWriter& w, const ControlValue& value) {
+    w.u8(static_cast<uint8_t>(value.control));
+    w.boolean(value.automatic);
+    w.i32(value.value);
+}
+
+ControlValue read_control_value(ByteReader& r) {
+    ControlValue value;
+    value.control = read_control(r);
+    value.automatic = r.boolean();
+    value.value = r.i32();
+    return value;
 }
 
 template <typename Enum>
@@ -61,6 +125,7 @@ void write_payload(ByteWriter& w, const Message& message) {
                        w.string(m.device_model);
                        write_enum_list(w, m.cameras);
                        write_enum_list(w, m.presets);
+                       write_capabilities(w, m.capabilities);
                    },
                    [&](const StartStream& m) {
                        w.u8(static_cast<uint8_t>(m.camera));
@@ -99,6 +164,24 @@ void write_payload(ByteWriter& w, const Message& message) {
                        w.string(m.message);
                    },
                    [&](const Bye& m) { w.string(m.reason); },
+                   [&](const SetVideoMode& m) {
+                       w.u16(m.width);
+                       w.u16(m.height);
+                       w.u16(m.fps);
+                       w.u8(static_cast<uint8_t>(m.orientation));
+                       w.boolean(m.adaptive);
+                   },
+                   [&](const SetControl& m) {
+                       w.u8(static_cast<uint8_t>(m.camera));
+                       write_control_value(w, m.setting);
+                   },
+                   [&](const CameraState& m) {
+                       w.u8(static_cast<uint8_t>(m.camera));
+                       w.u8(static_cast<uint8_t>(m.controls.size()));
+                       for (const auto& value : m.controls) {
+                           write_control_value(w, value);
+                       }
+                   },
                    [](const StopStream&) {},
                    [](const RequestKeyframe&) {},
                },
@@ -121,6 +204,9 @@ Message read_payload(MessageType type, ByteReader& r) {
         m.device_model = r.string();
         m.cameras = read_enum_list<CameraPosition>(r, read_camera);
         m.presets = read_enum_list<QualityPreset>(r, read_quality);
+        if (r.remaining() > 0) {
+            m.capabilities = read_capabilities(r);
+        }
         return m;
     }
     case MessageType::StartStream: {
@@ -182,15 +268,54 @@ Message read_payload(MessageType type, ByteReader& r) {
     }
     case MessageType::Bye:
         return Bye{r.string()};
+    case MessageType::SetVideoMode: {
+        SetVideoMode m;
+        m.width = r.u16();
+        m.height = r.u16();
+        m.fps = r.u16();
+        m.orientation = read_enum(r, Orientation::Portrait);
+        m.adaptive = r.boolean();
+        return m;
+    }
+    case MessageType::SetControl: {
+        SetControl m;
+        m.camera = read_camera(r);
+        m.setting = read_control_value(r);
+        return m;
+    }
+    case MessageType::CameraState: {
+        CameraState m;
+        m.camera = read_camera(r);
+        m.controls.resize(r.u8());
+        for (auto& value : m.controls) {
+            value = read_control_value(r);
+        }
+        return m;
+    }
     }
     throw DecodeError("unhandled message type");
 }
 
 bool is_known_type(uint8_t raw) {
-    return raw >= static_cast<uint8_t>(MessageType::Hello) && raw <= static_cast<uint8_t>(MessageType::Bye);
+    return raw >= static_cast<uint8_t>(MessageType::Hello) && raw <= static_cast<uint8_t>(MessageType::CameraState);
 }
 
 } // namespace
+
+const ControlRange* CameraCapabilities::control(CameraControl id) const {
+    const auto it = std::ranges::find(controls, id, &ControlRange::control);
+    return it != controls.end() ? &*it : nullptr;
+}
+
+const CameraCapabilities* HelloAck::capabilities_for(CameraPosition camera) const {
+    const auto it = std::ranges::find(capabilities, camera, &CameraCapabilities::camera);
+    return it != capabilities.end() ? &*it : nullptr;
+}
+
+const ControlValue* CameraState::control(CameraControl id) const {
+    const auto it = std::ranges::find(controls, id, &ControlValue::control);
+    return it != controls.end() ? &*it : nullptr;
+}
 
 MessageType type_of(const Message& message) {
     // Variant alternatives are declared in MessageType order, starting at 1.
@@ -227,12 +352,28 @@ std::string_view to_string(MessageType type) {
     case MessageType::DeviceStatus: return "DeviceStatus";
     case MessageType::Error: return "Error";
     case MessageType::Bye: return "Bye";
+    case MessageType::SetVideoMode: return "SetVideoMode";
+    case MessageType::SetControl: return "SetControl";
+    case MessageType::CameraState: return "CameraState";
     }
     return "Unknown";
 }
 
 std::string_view to_string(CameraPosition camera) {
     return camera == CameraPosition::Front ? "Front camera" : "Rear camera";
+}
+
+std::string_view to_string(CameraControl control) {
+    switch (control) {
+    case CameraControl::Brightness: return "Brightness";
+    case CameraControl::Iso: return "ISO";
+    case CameraControl::ExposureBias: return "Exposure";
+    case CameraControl::WhiteBalance: return "White balance";
+    case CameraControl::Focus: return "Focus";
+    case CameraControl::Zoom: return "Zoom";
+    case CameraControl::Light: return "Light";
+    }
+    return "Control";
 }
 
 std::string_view to_string(ErrorCode code) {

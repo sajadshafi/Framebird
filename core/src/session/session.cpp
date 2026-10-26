@@ -60,6 +60,11 @@ void Session::connect(const DeviceEndpoint& endpoint) {
     stop_worker();
     {
         std::scoped_lock lock(mutex_);
+        if (!device_id_.empty() && device_id_ != endpoint.id) {
+            controls_.clear(); // adjustments belong to the phone they were made on
+            device_.reset();
+        }
+        device_id_ = endpoint.id;
         endpoint_ = endpoint;
     }
     worker_ = std::jthread([this, endpoint](std::stop_token stop) { run(stop, endpoint); });
@@ -92,15 +97,13 @@ void Session::stop_worker() {
 }
 
 void Session::start_stream() {
-    CameraPosition camera;
-    QualityPreset quality;
+    StartStream start;
     {
         std::scoped_lock lock(mutex_);
         want_streaming_ = true;
-        camera = camera_;
-        quality = quality_;
+        start = start_message_locked();
     }
-    send(StartStream{camera, quality});
+    send(start);
     if (state() == SessionState::Ready) {
         set_state(SessionState::Streaming);
     }
@@ -118,19 +121,56 @@ void Session::stop_stream() {
 }
 
 void Session::set_camera(CameraPosition camera) {
+    Message video;
     {
         std::scoped_lock lock(mutex_);
         camera_ = camera;
+        video = video_message_locked();
     }
+    // Cameras differ in what they capture, so the mode is resolved again. The
+    // phone applies both changes in one restart.
     send(SetCamera{camera});
+    send(video);
 }
 
-void Session::set_quality(QualityPreset quality) {
+void Session::set_video(const VideoChoice& choice) {
+    Message video;
     {
         std::scoped_lock lock(mutex_);
-        quality_ = quality;
+        video_ = choice;
+        video = video_message_locked();
     }
-    send(SetQuality{quality});
+    send(video);
+}
+
+void Session::set_control(CameraPosition camera, const ControlValue& setting) {
+    const SetControl message{camera, setting};
+    {
+        std::scoped_lock lock(mutex_);
+        const auto same = [&](const SetControl& c) {
+            return c.camera == camera && c.setting.control == setting.control;
+        };
+        std::erase_if(controls_, same);
+        controls_.push_back(message);
+    }
+    send(message);
+}
+
+Message Session::video_message_locked() const {
+    const Transport transport = endpoint_ ? endpoint_->transport : Transport::WiFi;
+    const HelloAck device = device_.value_or(HelloAck{});
+    const SetVideoMode mode = video_path(device, camera_, transport, options_.output_limits).resolve(video_).mode;
+    if (device_ && device_->capabilities.empty()) {
+        return SetQuality{preset_for(mode)};
+    }
+    return mode;
+}
+
+StartStream Session::start_message_locked() const {
+    // Phones that know SetVideoMode ignore the preset once they've had one.
+    const Message video = video_message_locked();
+    const auto* legacy = std::get_if<SetQuality>(&video);
+    return {camera_, legacy ? legacy->quality : QualityPreset::Auto};
 }
 
 void Session::request_keyframe() {
@@ -157,9 +197,9 @@ CameraPosition Session::camera() const {
     return camera_;
 }
 
-QualityPreset Session::quality() const {
+VideoChoice Session::video() const {
     std::scoped_lock lock(mutex_);
-    return quality_;
+    return video_;
 }
 
 void Session::set_state(SessionState state, std::string detail) {
@@ -293,6 +333,10 @@ void Session::handshake(MessageChannel& channel, std::stop_token stop) {
         }
         if (auto* ack = std::get_if<HelloAck>(&*message)) {
             log_info("connected to {} ({})", ack->device_name, ack->device_model);
+            {
+                std::scoped_lock lock(mutex_);
+                device_ = *ack;
+            }
             observer_.on_device_info(*ack);
             return;
         }
@@ -310,11 +354,20 @@ void Session::handshake(MessageChannel& channel, std::stop_token stop) {
 
 void Session::apply_desired_state(MessageChannel& channel) {
     bool streaming;
+    Message video;
+    std::vector<SetControl> controls;
     StartStream start;
     {
         std::scoped_lock lock(mutex_);
         streaming = want_streaming_;
-        start = {camera_, quality_};
+        video = video_message_locked();
+        controls = controls_;
+        start = start_message_locked();
+    }
+    // Mode and adjustments first, so capture starts with them.
+    channel.send(video);
+    for (const SetControl& control : controls) {
+        channel.send(control);
     }
     if (streaming) {
         channel.send(start);
@@ -345,6 +398,10 @@ std::optional<Session::LinkEnd> Session::handle_message(MessageChannel& channel,
             },
             [&](const Pong& pong) -> Result {
                 stats_.rtt_ms = static_cast<double>(monotonic_us() - pong.sent_us) / 1000.0;
+                return std::nullopt;
+            },
+            [&](const CameraState& state) -> Result {
+                observer_.on_camera_state(state);
                 return std::nullopt;
             },
             [&](const DeviceStatus& status) -> Result {
