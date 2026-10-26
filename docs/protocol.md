@@ -81,7 +81,7 @@ What each camera offers, so the desktop shows only choices and controls that wor
 
 - `capabilities`: `u8 camera`, `list<mode>`, `list<control_range>`
 - `mode`: `u16 width`, `u16 height`, `u16 max_fps`. Landscape sizes the camera captures, with the highest frame rate at that size.
-- `control_range`: `u8 control`, `u8 flags`, `i32 min`, `i32 max`, `i32 step`, `i32 default`. Flag `0x01`: can be left automatic. Flag `0x02` (zoom only): part of the range switches lenses (optical). A control the camera can't adjust is left out.
+- `control_range`: `u8 control`, `u8 flags`, `i32 min`, `i32 max`, `i32 step`, `i32 default`. Flag `0x01`: can be left automatic. Flag `0x02` (zoom only): part of the range switches lenses (optical). Flag `0x04`: the range is logarithmic (exposure time), so a slider should step by ratios. A control the camera can't adjust is left out.
 - `control_value`: `u8 control`, `bool automatic`, `i32 value`. With `automatic` set, the phone decides and `value` is ignored when setting; in `CameraState` it reports what the camera chose at that moment.
 
 `SetVideoMode` sizes are landscape; with `orientation` portrait the phone rotates them (1920 × 1080 becomes 1080 × 1920). `adaptive` is set when the user left resolution or frame rate on Auto: the phone may then step down under heat. It steps down any mode when the thermal state is critical. Either way the next `StreamFormat` announces it, and the desktop tells the user.
@@ -106,6 +106,12 @@ Adjustments belong to a camera: the phone keeps them per camera and applies them
 | 4 | focus | lens position in percent, 0 = nearest |
 | 5 | zoom | hundredths of the zoom factor, 100 = 1× |
 | 6 | light | level, 0 = off, up to the range's `max` |
+| 7 | exposure time | microseconds; capped at the frame time |
+| 8 | tint | white-balance tint, negative = green, positive = magenta; applies while white balance is manual |
+| 9 | mirror | 1 = mirrored left-right |
+| 10 | flip | 1 = upside down |
+
+On the iPhone, exposure time and ISO are one custom exposure: while either is manual, the other holds the value automatic exposure last chose, and exposure compensation has no effect. Mirror and flip are applied by the capture connection, so they cost nothing.
 
 **Error codes:** `0` unknown · `1` unsupported version · `2` camera unavailable · `3` permission denied · `4` busy · `5` thermal limit.
 

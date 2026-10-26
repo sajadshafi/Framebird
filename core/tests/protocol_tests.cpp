@@ -132,6 +132,11 @@ TEST_CASE("protocol: video mode, controls and camera state round-trip") {
     CHECK(state.control(CameraControl::WhiteBalance)->value == 4300);
     CHECK(state.control(CameraControl::Light)->value == 2);
     CHECK(state.control(CameraControl::Zoom) == nullptr);
+
+    const CameraState flipped = round_trip(CameraState{
+        CameraPosition::Front, {{CameraControl::ExposureTime, false, 16667}, {CameraControl::Flip, false, 1}}});
+    CHECK(flipped.control(CameraControl::ExposureTime)->value == 16667);
+    CHECK(flipped.control(CameraControl::Flip)->value == 1);
 }
 
 namespace {

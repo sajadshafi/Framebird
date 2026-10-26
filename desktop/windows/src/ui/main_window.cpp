@@ -851,7 +851,7 @@ void MainWindow::show_more_menu() {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (view_.connected() && view_.camera_capabilities()) {
         AppendMenuW(menu, MF_STRING | (panel_.visible() ? MF_CHECKED : 0), kCommandCameraControls,
-                    L"Camera controls…");
+                    L"Camera settings…");
     }
     AppendMenuW(menu, MF_STRING | (view_.always_on_top ? MF_CHECKED : 0), kCommandAlwaysOnTop, L"Always on top");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);

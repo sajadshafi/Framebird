@@ -29,6 +29,9 @@ enum class Orientation : uint8_t { Landscape = 0, Portrait = 1 };
 //   Focus          lens position in percent, 0 = nearest, 100 = farthest
 //   Zoom           hundredths of the zoom factor (100 = 1×)
 //   Light          light level, 0 = off, up to the range's max
+//   ExposureTime   shutter time in microseconds
+//   Tint           white-balance tint, negative = green, positive = magenta
+//   Mirror, Flip   1 = mirror left-right / flip upside down, 0 = as captured
 enum class CameraControl : uint8_t {
     Brightness = 0,
     Iso = 1,
@@ -37,6 +40,10 @@ enum class CameraControl : uint8_t {
     Focus = 4,
     Zoom = 5,
     Light = 6,
+    ExposureTime = 7,
+    Tint = 8,
+    Mirror = 9,
+    Flip = 10,
 };
 
 enum class ErrorCode : uint16_t {
@@ -67,6 +74,7 @@ struct ModeCapability {
 struct ControlRange {
     static constexpr uint8_t kHasAuto = 0x01;     // can be left to the camera
     static constexpr uint8_t kOpticalZoom = 0x02; // Zoom only: part of the range switches lenses
+    static constexpr uint8_t kLogScale = 0x04;    // steps are ratios, not differences (exposure time)
 
     CameraControl control = CameraControl::Brightness;
     uint8_t flags = 0;

@@ -31,6 +31,10 @@ enum CameraControl: UInt8, CaseIterable {
     case focus = 4
     case zoom = 5
     case light = 6
+    case exposureTime = 7 // microseconds
+    case tint = 8         // negative = green, positive = magenta
+    case mirror = 9       // 1 = mirrored left-right
+    case flip = 10        // 1 = upside down
 }
 
 /// A capture size (landscape) and its highest frame rate.
@@ -43,6 +47,7 @@ struct ModeCapability: Equatable {
 struct ControlRange: Equatable {
     static let hasAuto: UInt8 = 0x01
     static let opticalZoom: UInt8 = 0x02
+    static let logScale: UInt8 = 0x04
 
     var control: CameraControl
     var flags: UInt8

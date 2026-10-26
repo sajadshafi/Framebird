@@ -19,6 +19,7 @@ final class CameraCapture: NSObject {
 
     // Confined to sessionQueue
     private var device: AVCaptureDevice?
+    private var portrait = false
 
     /// Sizes offered to the desktop, landscape. It decides which of them the whole path carries.
     /// A size without a native format (1440p on most iPhones) is captured from a larger one and
@@ -27,8 +28,11 @@ final class CameraCapture: NSObject {
         [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]
     private static let maxOfferedFPS = 60.0
     private static let maxZoom: CGFloat = 10
-    private static let lightLevels: Int32 = 3
+    private static let lightLevels: Int32 = 4
     private static let whiteBalanceRange: ClosedRange<Int32> = 2500 ... 8000
+    private static let tintRange: ClosedRange<Int32> = -150 ... 150
+    /// The longest exposure offered: one frame at 30 fps. Faster modes are clamped to their frame time.
+    private static let longestExposureMicros: Int32 = 33_333
 
     static func requestAccess() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -53,7 +57,7 @@ final class CameraCapture: NSObject {
                     self.session.startRunning()
                 }
                 if let device = self.device {
-                    Self.apply(controls, to: device)
+                    self.apply(controls, to: device)
                 }
                 completion(.success(self.state(desired: controls)))
             } catch {
@@ -67,7 +71,7 @@ final class CameraCapture: NSObject {
     func apply(_ controls: [ControlValue], completion: @escaping ([ControlValue]) -> Void) {
         sessionQueue.async {
             guard let device = self.device else { return }
-            Self.apply(controls, to: device)
+            self.apply(controls, to: device)
             completion(self.state(desired: controls))
         }
     }
@@ -112,11 +116,12 @@ final class CameraCapture: NSObject {
         session.sessionPreset = .inputPriority
         try apply(mode: mode.landscape, to: device)
 
+        portrait = mode.isPortrait
         if let connection = output.connection(with: .video) {
             if connection.isVideoStabilizationSupported {
                 connection.preferredVideoStabilizationMode = .off // stabilization adds latency
             }
-            Self.rotate(connection, portrait: mode.isPortrait)
+            Self.orient(connection, portrait: portrait, mirror: false, flip: false)
         }
     }
 
@@ -150,15 +155,27 @@ final class CameraCapture: NSObject {
         device.activeVideoMaxFrameDuration = duration
     }
 
-    /// Rotates frames upright for portrait output; landscape keeps the sensor's orientation.
-    private static func rotate(_ connection: AVCaptureConnection, portrait: Bool) {
+    /// Rotates frames upright for portrait output (landscape keeps the sensor's orientation),
+    /// turns them upside down for `flip` and mirrors them for `mirror`. All of it happens in the
+    /// capture pipeline, so it costs nothing extra.
+    private static func orient(_ connection: AVCaptureConnection, portrait: Bool, mirror: Bool, flip: Bool) {
         if #available(iOS 17.0, *) {
-            let angle: CGFloat = portrait ? 90 : 0
-            if connection.isVideoRotationAngleSupported(angle) {
+            let angle: CGFloat = (portrait ? 90 : 0) + (flip ? 180 : 0)
+            if connection.isVideoRotationAngleSupported(angle), connection.videoRotationAngle != angle {
                 connection.videoRotationAngle = angle
             }
         } else if connection.isVideoOrientationSupported {
-            connection.videoOrientation = portrait ? .portrait : .landscapeRight
+            let orientation: AVCaptureVideoOrientation = portrait ? (flip ? .portraitUpsideDown : .portrait)
+                                                                   : (flip ? .landscapeLeft : .landscapeRight)
+            if connection.videoOrientation != orientation {
+                connection.videoOrientation = orientation
+            }
+        }
+        if connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            if connection.isVideoMirrored != mirror {
+                connection.isVideoMirrored = mirror
+            }
         }
     }
 
@@ -180,6 +197,10 @@ final class CameraCapture: NSObject {
         var controls: [ControlRange] = []
         let format = device.activeFormat
         if device.isExposureModeSupported(.custom) {
+            let shortest = Int32(max(1, (CMTimeGetSeconds(format.minExposureDuration) * 1_000_000).rounded(.up)))
+            controls.append(ControlRange(control: .exposureTime, flags: ControlRange.hasAuto | ControlRange.logScale,
+                                         min: shortest, max: longestExposureMicros, step: 1,
+                                         defaultValue: longestExposureMicros / 2))
             controls.append(ControlRange(control: .iso, flags: ControlRange.hasAuto,
                                          min: Int32(format.minISO.rounded(.up)), max: Int32(format.maxISO),
                                          step: 1, defaultValue: Int32(format.minISO.rounded(.up))))
@@ -194,6 +215,8 @@ final class CameraCapture: NSObject {
             controls.append(ControlRange(control: .whiteBalance, flags: ControlRange.hasAuto,
                                          min: whiteBalanceRange.lowerBound, max: whiteBalanceRange.upperBound,
                                          step: 50, defaultValue: 5000))
+            controls.append(ControlRange(control: .tint, flags: 0, min: tintRange.lowerBound,
+                                         max: tintRange.upperBound, step: 1, defaultValue: 0))
         }
         if device.isLockingFocusWithCustomLensPositionSupported && device.isFocusModeSupported(.continuousAutoFocus) {
             controls.append(ControlRange(control: .focus, flags: ControlRange.hasAuto, min: 0, max: 100, step: 1,
@@ -208,42 +231,60 @@ final class CameraCapture: NSObject {
         if device.hasTorch && device.isTorchModeSupported(.on) {
             controls.append(ControlRange(control: .light, flags: 0, min: 0, max: lightLevels, step: 1, defaultValue: 0))
         }
+        controls.append(ControlRange(control: .mirror, flags: 0, min: 0, max: 1, step: 1, defaultValue: 0))
+        controls.append(ControlRange(control: .flip, flags: 0, min: 0, max: 1, step: 1, defaultValue: 0))
         return CameraCapabilities(camera: camera, modes: modes, controls: controls)
     }
 
     // MARK: - Adjustments
 
-    private static func apply(_ controls: [ControlValue], to device: AVCaptureDevice) {
+    /// Applies the desired adjustments. Runs on the session queue.
+    private func apply(_ controls: [ControlValue], to device: AVCaptureDevice) {
         guard (try? device.lockForConfiguration()) != nil else { return }
         defer { device.unlockForConfiguration() }
+        let manual = Dictionary(controls.filter { !$0.automatic }.map { ($0.control, $0.value) },
+                                uniquingKeysWith: { _, last in last })
+        let all = Set(controls.map(\.control))
+
+        // Exposure time and ISO go together: iOS has no shutter or ISO priority, so while one is
+        // manual the other holds its current automatic value.
+        if all.contains(.exposureTime) || all.contains(.iso) {
+            if manual[.exposureTime] != nil || manual[.iso] != nil {
+                if device.isExposureModeSupported(.custom) {
+                    let format = device.activeFormat
+                    let frame = CMTimeGetSeconds(device.activeVideoMaxFrameDuration)
+                    var duration = device.exposureDuration
+                    if let micros = manual[.exposureTime] {
+                        let seconds = min(max(Double(micros) / 1_000_000, CMTimeGetSeconds(format.minExposureDuration)),
+                                          min(frame, CMTimeGetSeconds(format.maxExposureDuration)))
+                        duration = CMTime(seconds: seconds, preferredTimescale: 1_000_000)
+                    }
+                    let iso = min(max(manual[.iso].map { Float($0) } ?? device.iso, format.minISO), format.maxISO)
+                    device.setExposureModeCustom(duration: duration, iso: iso, completionHandler: nil)
+                }
+            } else if device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
+        }
+
+        // White balance and tint likewise: tint is part of a manual white balance.
+        if all.contains(.whiteBalance) {
+            if let kelvin = manual[.whiteBalance], device.isLockingWhiteBalanceWithCustomDeviceGainsSupported {
+                let temperature = Float(min(max(kelvin, Self.whiteBalanceRange.lowerBound), Self.whiteBalanceRange.upperBound))
+                let tint = Float(min(max(manual[.tint] ?? 0, Self.tintRange.lowerBound), Self.tintRange.upperBound))
+                let gains = device.deviceWhiteBalanceGains(
+                    for: AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(temperature: temperature, tint: tint))
+                device.setWhiteBalanceModeLocked(with: Self.clamped(gains, for: device), completionHandler: nil)
+            } else if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                device.whiteBalanceMode = .continuousAutoWhiteBalance
+            }
+        }
 
         for setting in controls {
             switch setting.control {
-            case .iso:
-                if setting.automatic {
-                    if device.isExposureModeSupported(.continuousAutoExposure) {
-                        device.exposureMode = .continuousAutoExposure
-                    }
-                } else if device.isExposureModeSupported(.custom) {
-                    let format = device.activeFormat
-                    let iso = min(max(Float(setting.value), format.minISO), format.maxISO)
-                    device.setExposureModeCustom(duration: AVCaptureDevice.currentExposureDuration, iso: iso,
-                                                 completionHandler: nil)
-                }
             case .exposureBias:
                 let bias = min(max(Float(setting.value) / 100, device.minExposureTargetBias), device.maxExposureTargetBias)
                 device.setExposureTargetBias(bias, completionHandler: nil)
-            case .whiteBalance:
-                if setting.automatic {
-                    if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
-                        device.whiteBalanceMode = .continuousAutoWhiteBalance
-                    }
-                } else if device.isLockingWhiteBalanceWithCustomDeviceGainsSupported {
-                    let kelvin = Float(min(max(setting.value, whiteBalanceRange.lowerBound), whiteBalanceRange.upperBound))
-                    let gains = device.deviceWhiteBalanceGains(
-                        for: AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(temperature: kelvin, tint: 0))
-                    device.setWhiteBalanceModeLocked(with: clamped(gains, for: device), completionHandler: nil)
-                }
             case .focus:
                 if setting.automatic {
                     if device.isFocusModeSupported(.continuousAutoFocus) {
@@ -256,23 +297,30 @@ final class CameraCapture: NSObject {
             case .zoom:
                 let factor = CGFloat(setting.value) / 100
                 device.videoZoomFactor = min(max(factor, device.minAvailableVideoZoomFactor),
-                                             min(device.maxAvailableVideoZoomFactor, maxZoom))
+                                             min(device.maxAvailableVideoZoomFactor, Self.maxZoom))
             case .light:
                 guard device.hasTorch else { break }
                 if setting.value <= 0 {
                     device.torchMode = .off
                 } else {
                     // The phone caps the torch when it's warm; use what it allows.
-                    let level = min(Float(setting.value) / Float(lightLevels), AVCaptureDevice.maxAvailableTorchLevel)
+                    let level = min(Float(setting.value) / Float(Self.lightLevels), AVCaptureDevice.maxAvailableTorchLevel)
                     if level > 0 {
                         try? device.setTorchModeOn(level: level)
                     } else {
                         device.torchMode = .off
                     }
                 }
+            case .exposureTime, .iso, .whiteBalance, .tint, .mirror, .flip:
+                break // applied above or below
             case .brightness:
-                break // no separate brightness control on iPhone cameras: exposure compensation covers it
+                break // iPhone cameras have no separate brightness control; exposure time and compensation cover it
             }
+        }
+
+        if (all.contains(.mirror) || all.contains(.flip)), let connection = output.connection(with: .video) {
+            Self.orient(connection, portrait: portrait, mirror: (manual[.mirror] ?? 0) != 0,
+                        flip: (manual[.flip] ?? 0) != 0)
         }
     }
 
@@ -299,16 +347,20 @@ final class CameraCapture: NSObject {
 
         var values: [ControlValue] = []
         if device.isExposureModeSupported(.custom) {
-            let automatic = device.exposureMode != .custom && manual[.iso] == nil
-            values.append(ControlValue(control: .iso, automatic: automatic,
+            let micros = Int32((CMTimeGetSeconds(device.exposureDuration) * 1_000_000).rounded())
+            values.append(ControlValue(control: .exposureTime, automatic: manual[.exposureTime] == nil,
+                                       value: manual[.exposureTime] ?? micros))
+            values.append(ControlValue(control: .iso, automatic: manual[.iso] == nil,
                                        value: manual[.iso] ?? Int32(device.iso.rounded())))
         }
         values.append(ControlValue(control: .exposureBias, automatic: false,
                                    value: Int32((device.exposureTargetBias * 100).rounded())))
         if device.isLockingWhiteBalanceWithCustomDeviceGainsSupported {
-            let current = device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains).temperature
+            let current = device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains)
             values.append(ControlValue(control: .whiteBalance, automatic: manual[.whiteBalance] == nil,
-                                       value: manual[.whiteBalance] ?? Int32(current.rounded())))
+                                       value: manual[.whiteBalance] ?? Int32(current.temperature.rounded())))
+            values.append(ControlValue(control: .tint, automatic: false,
+                                       value: manual[.tint] ?? Int32(current.tint.rounded())))
         }
         if device.isLockingFocusWithCustomLensPositionSupported {
             values.append(ControlValue(control: .focus, automatic: manual[.focus] == nil,
@@ -318,6 +370,8 @@ final class CameraCapture: NSObject {
         if device.hasTorch {
             values.append(ControlValue(control: .light, automatic: false, value: manual[.light] ?? 0))
         }
+        values.append(ControlValue(control: .mirror, automatic: false, value: manual[.mirror] ?? 0))
+        values.append(ControlValue(control: .flip, automatic: false, value: manual[.flip] ?? 0))
         return values
     }
 }

@@ -33,7 +33,7 @@ QualityPreset read_quality(ByteReader& reader) {
 }
 
 CameraControl read_control(ByteReader& reader) {
-    return read_enum(reader, CameraControl::Light);
+    return read_enum(reader, CameraControl::Flip);
 }
 
 void write_capabilities(ByteWriter& w, const std::vector<CameraCapabilities>& cameras) {
@@ -372,6 +372,10 @@ std::string_view to_string(CameraControl control) {
     case CameraControl::Focus: return "Focus";
     case CameraControl::Zoom: return "Zoom";
     case CameraControl::Light: return "Light";
+    case CameraControl::ExposureTime: return "Exposure time";
+    case CameraControl::Tint: return "Tint";
+    case CameraControl::Mirror: return "Mirror";
+    case CameraControl::Flip: return "Flip";
     }
     return "Control";
 }

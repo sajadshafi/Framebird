@@ -6,14 +6,19 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace framebird::ui {
 
-// The secondary "Camera controls" window: orientation, light and the manual
-// adjustments the active camera supports, each with its current value and an
-// automatic or reset option. Controls the camera can't adjust aren't shown.
-// Like MainWindow it renders ViewState and reports changes through ViewActions.
+// The secondary "Camera settings" window. One row per adjustment the active
+// camera supports (exposure time, ISO, exposure compensation, white balance,
+// tint, focus, zoom): an icon, a pencil that switches between automatic and
+// manual, a slider and a number box with arrows. Below them a toolbar holds the
+// phone's battery, the light (each click steps it up, then off), mirror, flip,
+// camera switch, orientation and reset. Anything the camera can't do is left
+// out or disabled. Like MainWindow it renders ViewState and reports changes
+// through ViewActions.
 class CameraControlsPanel {
 public:
     CameraControlsPanel(app::ViewActions& actions, const app::ViewState& view);
@@ -33,10 +38,11 @@ public:
 private:
     struct Row {
         protocol::ControlRange range;
-        HWND label = nullptr;
+        HWND icon = nullptr;
+        HWND toggle = nullptr; // pencil (manual) for controls with an automatic mode, zoom factor label for zoom
         HWND slider = nullptr;
-        HWND value = nullptr;
-        HWND toggle = nullptr; // "Auto" checkbox, or "Reset" for controls without automatic mode
+        HWND edit = nullptr;
+        HWND spin = nullptr;
         bool dragging = false;
         uint64_t last_sent_ms = 0;
         // What the row shows, to skip redundant updates.
@@ -51,22 +57,31 @@ private:
     void build();
     void clear_children();
     void sync();
-    void on_command(int id, int code);
+    void sync_toolbar();
+    void on_command(int id, int code, HWND control);
     void on_scroll(HWND slider, int code);
+    void on_spin(HWND spin, int delta);
+    void commit_edit(Row& row);
     void send(Row& row, bool automatic, int32_t value);
+    void send_toggle(protocol::CameraControl control, int32_t value);
 
-    HWND add(const wchar_t* window_class, const wchar_t* text, DWORD style, int x, int y, int width, int height,
-             int id = 0);
+    HWND add(const wchar_t* window_class, const wchar_t* text, DWORD style, float x, float y, float width,
+             float height, int id = 0, HFONT font = nullptr);
+    void tip(HWND control, const std::wstring& text);
     [[nodiscard]] int px(float dips) const;
-    [[nodiscard]] std::vector<protocol::ControlRange> slider_ranges() const;
-    [[nodiscard]] const protocol::ControlRange* light_range() const;
+    [[nodiscard]] const protocol::ControlRange* range(protocol::CameraControl control) const;
     [[nodiscard]] protocol::ControlValue current(const protocol::ControlRange& range) const;
+    [[nodiscard]] Row* row_of(HWND control);
 
     app::ViewActions& actions_;
     const app::ViewState& view_;
 
     HWND window_ = nullptr;
+    HWND tooltip_ = nullptr;
     HFONT font_ = nullptr;
+    HFONT icon_font_ = nullptr;   // Segoe MDL2 Assets
+    HFONT symbol_font_ = nullptr; // Segoe UI Symbol, for glyphs MDL2 lacks
+    HFONT label_font_ = nullptr;  // small bold, for "ISO"
     float scale_ = 1.0f;
 
     // What the children were built for.
@@ -74,9 +89,14 @@ private:
     std::vector<protocol::ControlRange> built_ranges_;
 
     std::vector<Row> rows_;
-    HWND landscape_ = nullptr;
+    HWND battery_icon_ = nullptr;
+    HWND battery_text_ = nullptr;
+    HWND light_ = nullptr;
+    HWND mirror_ = nullptr;
+    HWND flip_ = nullptr;
+    HWND switch_camera_ = nullptr;
     HWND portrait_ = nullptr;
-    HWND light_ = nullptr; // combo box, absent when the camera has no light
+    std::wstring shown_light_; // light button caption, to skip redundant updates
 };
 
 } // namespace framebird::ui

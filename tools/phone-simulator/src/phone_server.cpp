@@ -25,18 +25,26 @@ std::vector<CameraCapabilities> simulated_capabilities() {
     return {
         {CameraPosition::Back,
          {{1280, 720, 60}, {1920, 1080, 60}, {2560, 1440, 60}, {3840, 2160, 60}},
-         {{CameraControl::Iso, kAuto, 32, 3072, 1, 100},
+         {{CameraControl::ExposureTime, kAuto | ControlRange::kLogScale, 14, 33333, 1, 16667},
+          {CameraControl::Iso, kAuto, 32, 3072, 1, 100},
           {CameraControl::ExposureBias, 0, -800, 800, 10, 0},
           {CameraControl::WhiteBalance, kAuto, 2500, 8000, 50, 5000},
+          {CameraControl::Tint, 0, -150, 150, 1, 0},
           {CameraControl::Focus, kAuto, 0, 100, 1, 50},
           {CameraControl::Zoom, 0, 100, 1000, 10, 100},
-          {CameraControl::Light, 0, 0, 3, 1, 0}}},
+          {CameraControl::Light, 0, 0, 4, 1, 0},
+          {CameraControl::Mirror, 0, 0, 1, 1, 0},
+          {CameraControl::Flip, 0, 0, 1, 1, 0}}},
         {CameraPosition::Front,
          {{1280, 720, 60}, {1920, 1080, 60}, {2560, 1440, 60}, {3840, 2160, 30}},
-         {{CameraControl::Iso, kAuto, 32, 2048, 1, 100},
+         {{CameraControl::ExposureTime, kAuto | ControlRange::kLogScale, 14, 33333, 1, 16667},
+          {CameraControl::Iso, kAuto, 32, 2048, 1, 100},
           {CameraControl::ExposureBias, 0, -800, 800, 10, 0},
           {CameraControl::WhiteBalance, kAuto, 2500, 8000, 50, 5000},
-          {CameraControl::Zoom, 0, 100, 500, 10, 100}}},
+          {CameraControl::Tint, 0, -150, 150, 1, 0},
+          {CameraControl::Zoom, 0, 100, 500, 10, 100},
+          {CameraControl::Mirror, 0, 0, 1, 1, 0},
+          {CameraControl::Flip, 0, 0, 1, 1, 0}}},
     };
 }
 
@@ -46,6 +54,7 @@ int32_t automatic_reading(CameraControl control) {
     case CameraControl::Iso: return 320;
     case CameraControl::WhiteBalance: return 4650;
     case CameraControl::Focus: return 42;
+    case CameraControl::ExposureTime: return 16667;
     default: return 0;
     }
 }
