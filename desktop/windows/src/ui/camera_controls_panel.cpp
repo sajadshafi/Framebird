@@ -191,7 +191,7 @@ CameraControlsPanel::~CameraControlsPanel() {
 }
 
 void CameraControlsPanel::show(HWND owner) {
-    if (!view_.connected() || !view_.camera_capabilities()) {
+    if (!view_.connected()) {
         return;
     }
     if (!window_) {
@@ -247,15 +247,19 @@ void CameraControlsPanel::update() {
     if (!window_) {
         return;
     }
-    const auto* capabilities = view_.camera_capabilities();
-    if (!view_.connected() || !capabilities) {
-        hide(); // nothing to adjust until a phone with camera controls is connected
+    if (!view_.connected()) {
+        hide(); // nothing to adjust until a phone is connected
         return;
     }
-    if (built_camera_ != view_.camera || built_ranges_ != capabilities->controls) {
+    const auto* capabilities = view_.camera_capabilities();
+    const bool outdated = capabilities == nullptr;
+    if (built_camera_ != view_.camera || built_outdated_ != outdated ||
+        (capabilities && built_ranges_ != capabilities->controls)) {
         build();
     }
-    sync();
+    if (!outdated) {
+        sync();
+    }
 }
 
 // ---- Building ---------------------------------------------------------------
@@ -324,12 +328,33 @@ void CameraControlsPanel::build() {
     const auto* capabilities = view_.camera_capabilities();
     built_camera_ = view_.camera;
     built_ranges_ = capabilities ? capabilities->controls : std::vector<ControlRange>{};
+    built_outdated_ = capabilities == nullptr;
 
     const std::wstring title = std::format(L"Camera settings · {}", win::to_wide(protocol::to_string(view_.camera)));
     SetWindowTextW(window_, title.c_str());
 
     const float h = kControlHeight;
     float y = 12;
+
+    if (built_outdated_) {
+        // The phone runs a Framebird from before camera settings existed: say what to do
+        // instead of showing nothing.
+        add(WC_STATICW,
+            L"The Framebird app on this iPhone is too old for camera settings.\n\n"
+            L"Install the latest Framebird on the iPhone, then reconnect. Exposure, ISO, white balance, focus, "
+            L"zoom, the light, mirror and flip will appear here.",
+            SS_LEFT, kMargin, y, kClientWidth - 2 * kMargin, 96);
+        y += 104;
+        add(WC_BUTTONW, L"OK", BS_DEFPUSHBUTTON | WS_TABSTOP, kClientWidth - kMargin - 76, y, 76, kToolHeight, IDOK);
+        y += kToolHeight + 12;
+        RECT frame{0, 0, px(kClientWidth), px(y)};
+        AdjustWindowRectExForDpi(&frame, static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_STYLE)), FALSE,
+                                 static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_EXSTYLE)),
+                                 static_cast<UINT>(scale_ * 96.0f));
+        SetWindowPos(window_, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        return;
+    }
 
     // Adjustment rows
     for (const CameraControl control : kSliderOrder) {
@@ -692,7 +717,9 @@ LRESULT CameraControlsPanel::handle_message(UINT message, WPARAM wparam, LPARAM 
         SetWindowPos(window_, nullptr, suggested->left, suggested->top, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         build();
-        sync();
+        if (!built_outdated_) {
+            sync();
+        }
         return 0;
     }
     case WM_NCDESTROY: window_ = nullptr; break;

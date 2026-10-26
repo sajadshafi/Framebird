@@ -87,6 +87,7 @@ private:
     // What the children were built for.
     std::optional<protocol::CameraPosition> built_camera_;
     std::vector<protocol::ControlRange> built_ranges_;
+    bool built_outdated_ = false; // built for a phone app that doesn't report its camera
 
     std::vector<Row> rows_;
     HWND battery_icon_ = nullptr;

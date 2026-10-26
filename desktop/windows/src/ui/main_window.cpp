@@ -546,12 +546,10 @@ void MainWindow::draw_bottom_bar(const D2D1_RECT_F& bar) {
         const ResolvedVideo resolved = view_.video_path().resolve(view_.video);
         const std::wstring camera = to_wide(protocol::to_string(view_.camera));
         const bool show_camera = view_.cameras.size() > 1;
-        const bool show_controls = view_.camera_capabilities() != nullptr;
 
         // Drop the Auto prefixes when the full labels would run into the primary button.
         const float primary_w = primary.empty() ? 0 : canvas_.measure(primary, TextStyle::BodyStrong) + 52 + 12;
-        const float fixed = (show_camera ? chip_width(0, camera, true) + 10 : 0) +
-                            (show_controls ? theme::kChipHeight + 10 : 0) + theme::kChipHeight + 10 + 20;
+        const float fixed = (show_camera ? chip_width(0, camera, true) + 10 : 0) + 2 * (theme::kChipHeight + 10) + 20;
         const float full = chip_width(0, resolution_chip_label(view_, resolved, false), true) +
                            chip_width(0, frame_rate_chip_label(view_, resolved, false), true) + 20;
         const bool compact = x + fixed + full + primary_w > bar.right;
@@ -561,9 +559,8 @@ void MainWindow::draw_bottom_bar(const D2D1_RECT_F& bar) {
         }
         x = draw_chip(x + 10, bar, 0, resolution_chip_label(view_, resolved, compact), true, Target::Resolution);
         x = draw_chip(x + 10, bar, 0, frame_rate_chip_label(view_, resolved, compact), true, Target::FrameRate);
-        if (show_controls) {
-            x = draw_chip(x + 10, bar, theme::kIconControls, L"", false, Target::Controls);
-        }
+        // Always there while connected: with an outdated iPhone app the window says to update it.
+        x = draw_chip(x + 10, bar, theme::kIconControls, L"", false, Target::Controls);
     }
     draw_chip(x + 10, bar, theme::kIconMore, L"", false, Target::More);
 
@@ -849,7 +846,7 @@ void MainWindow::show_more_menu() {
         AppendMenuW(menu, MF_STRING, kCommandRenameCamera, L"Rename camera…");
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    if (view_.connected() && view_.camera_capabilities()) {
+    if (view_.connected()) {
         AppendMenuW(menu, MF_STRING | (panel_.visible() ? MF_CHECKED : 0), kCommandCameraControls,
                     L"Camera settings…");
     }
