@@ -229,7 +229,9 @@ void Application::toggle_streaming() {
 
 void Application::retry() {
     if (view_.current) {
-        connect_to(*view_.current);
+        // Prefer the listed endpoint: a replugged iPhone has a new USB connection id.
+        const auto listed = std::ranges::find(view_.devices, view_.current->id, &DeviceEndpoint::id);
+        connect_to(listed != view_.devices.end() ? *listed : *view_.current);
     } else {
         auto_connect();
     }
@@ -414,14 +416,20 @@ void Application::on_devices_changed(std::vector<DeviceEndpoint> devices) {
     view_.devices = std::move(devices);
     view_.usb_available = directory_.usb_available();
 
-    const bool current_listed =
-        view_.current && std::ranges::find(view_.devices, view_.current->id, &DeviceEndpoint::id) != view_.devices.end();
+    const auto listed = view_.current ? std::ranges::find(view_.devices, view_.current->id, &DeviceEndpoint::id)
+                                      : view_.devices.end();
+    const bool current_listed = listed != view_.devices.end();
+    // Same phone, new address: a replugged iPhone keeps its id (serial number) but gets a
+    // new usbmux connection id, and a Wi-Fi phone may come back on another address.
+    const bool moved = current_listed && !(*listed == *view_.current);
 
     if (view_.session == SessionState::Idle) {
         auto_connect();
-    } else if (view_.session == SessionState::Failed && current_listed) {
-        // The phone announced itself again (e.g. the app was reopened): try right away.
-        connect_to(*view_.current);
+    } else if (current_listed && (view_.session == SessionState::Failed ||
+                                  (view_.session == SessionState::Reconnecting && moved))) {
+        // The phone announced itself again (cable plugged back in, app reopened): reconnect
+        // right away with its current endpoint. Retrying the stale one could never succeed.
+        connect_to(*listed);
     }
     refresh();
 }
