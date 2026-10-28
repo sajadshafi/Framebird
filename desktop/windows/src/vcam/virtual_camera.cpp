@@ -44,6 +44,46 @@ CreateVirtualCameraFn create_function() {
     return function;
 }
 
+// The device has system lifetime, so it outlives this process and survives renames
+// made while Framebird was closed. Remember which name it was registered under, so
+// the old device can be removed instead of lingering in every app's camera list.
+constexpr wchar_t kStateKey[] = L"Software\\BirdsCode\\Framebird\\VirtualCamera";
+constexpr wchar_t kRegisteredName[] = L"RegisteredName";
+
+std::wstring registered_name() {
+    wchar_t name[256] = {};
+    DWORD size = sizeof(name);
+    return RegGetValueW(HKEY_CURRENT_USER, kStateKey, kRegisteredName, RRF_RT_REG_SZ, nullptr, name, &size) ==
+                   ERROR_SUCCESS
+               ? std::wstring(name)
+               : std::wstring();
+}
+
+void remember_registered_name(const std::wstring& name) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kStateKey, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr) !=
+        ERROR_SUCCESS) {
+        return;
+    }
+    if (name.empty()) {
+        RegDeleteValueW(key, kRegisteredName);
+    } else {
+        RegSetValueExW(key, kRegisteredName, 0, REG_SZ, reinterpret_cast<const BYTE*>(name.c_str()),
+                       static_cast<DWORD>((name.size() + 1) * sizeof(wchar_t)));
+    }
+    RegCloseKey(key);
+}
+
+// Removes the system-lifetime device registered under `name`, if there is one.
+void remove_device(CreateVirtualCameraFn create, const std::wstring& name) {
+    ComPtr<IMFVirtualCamera> camera;
+    if (SUCCEEDED(create(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_System,
+                         MFVirtualCameraAccess_CurrentUser, name.c_str(), kMediaSourceClsidString, nullptr, 0,
+                         &camera))) {
+        camera->Remove();
+    }
+}
+
 fs::path executable_path() {
     std::wstring path(MAX_PATH, L'\0');
     for (;;) {
@@ -173,7 +213,7 @@ std::string describe(HRESULT hr) {
 VirtualCamera::VirtualCamera(StatusCallback callback)
     : callback_(std::move(callback)), worker_([this](std::stop_token stop) { run(stop); }) {}
 
-VirtualCamera::~VirtualCamera() = default; // the worker removes the camera as it stops
+VirtualCamera::~VirtualCamera() = default; // the worker releases the camera as it stops; it stays registered
 
 void VirtualCamera::publish(std::wstring name) {
     {
@@ -186,10 +226,12 @@ void VirtualCamera::publish(std::wstring name) {
 void VirtualCamera::run(std::stop_token stop) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     ComPtr<IMFVirtualCamera> camera;
+    std::wstring published_name;
     const auto remove = [&] {
         if (camera) {
             camera->Remove();
             camera.Reset();
+            remember_registered_name({});
         }
     };
 
@@ -204,7 +246,11 @@ void VirtualCamera::run(std::stop_token stop) {
             pending_name_.reset();
         }
 
-        remove();
+        if (camera && name == published_name) {
+            callback_(CameraStatus::Available, {});
+            continue;
+        }
+        remove(); // renamed: the device under the old name goes away
         const CreateVirtualCameraFn create = create_function();
         if (!create) {
             callback_(CameraStatus::Unsupported, {});
@@ -212,7 +258,16 @@ void VirtualCamera::run(std::stop_token stop) {
         }
         callback_(CameraStatus::Starting, {});
 
-        HRESULT hr = create(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_Session,
+        // A device left under another name, e.g. renamed while Framebird was closed.
+        if (const std::wstring stale = registered_name(); !stale.empty() && stale != name) {
+            remove_device(create, stale);
+            remember_registered_name({});
+        }
+
+        // System lifetime: the device stays registered when Framebird exits or restarts (apps then
+        // get the idle picture), so apps that have it open never lose it. Creating it again with the
+        // same name reopens the existing device rather than adding another.
+        HRESULT hr = create(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_System,
                             MFVirtualCameraAccess_CurrentUser, name.c_str(), kMediaSourceClsidString, nullptr, 0,
                             &camera);
         if (SUCCEEDED(hr)) {
@@ -224,11 +279,16 @@ void VirtualCamera::run(std::stop_token stop) {
             callback_(CameraStatus::Failed, describe(hr));
         } else {
             log_info("virtual camera published");
+            published_name = name;
+            remember_registered_name(name);
             callback_(CameraStatus::Available, {});
         }
     }
 
-    remove();
+    if (camera) {
+        camera->Shutdown(); // releases our handle; the device stays
+        camera.Reset();
+    }
     if (SUCCEEDED(com)) {
         CoUninitialize();
     }
@@ -290,7 +350,19 @@ int VirtualCamera::run_install() {
     return register_server(target) ? 0 : 4;
 }
 
-int VirtualCamera::run_uninstall() {
+int VirtualCamera::run_uninstall(const std::wstring& camera_name) {
+    // The device outlives the app (system lifetime), so remove it explicitly: the one we
+    // recorded, and the current name in case the record is missing.
+    if (const CreateVirtualCameraFn create = create_function()) {
+        const std::wstring recorded = registered_name();
+        if (!recorded.empty()) {
+            remove_device(create, recorded);
+        }
+        if (camera_name != recorded) {
+            remove_device(create, camera_name);
+        }
+        remember_registered_name({});
+    }
     RegDeleteTreeW(HKEY_LOCAL_MACHINE,
                    (std::wstring(L"Software\\Classes\\CLSID\\") + kMediaSourceClsidString).c_str());
     const fs::path target = installed_dll();

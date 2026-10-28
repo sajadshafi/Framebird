@@ -1,5 +1,7 @@
 #include "app/application.h"
 #include "platform/strings.h"
+#include "app/settings.h"
+#include "vcam/shared_frames.h"
 #include "vcam/virtual_camera.h"
 
 #include <framebird/protocol/packet.hpp>
@@ -66,7 +68,9 @@ std::optional<int> run_helper_command() {
     if (argc == 2 && std::wstring_view(argv[1]) == L"--install-camera") {
         result = vcam::VirtualCamera::run_install();
     } else if (argc == 2 && std::wstring_view(argv[1]) == L"--uninstall-camera") {
-        result = vcam::VirtualCamera::run_uninstall();
+        const app::Settings settings = app::Settings::load();
+        result = vcam::VirtualCamera::run_uninstall(settings.camera_name.empty() ? vcam::kDefaultCameraName
+                                                                                 : settings.camera_name);
     }
     LocalFree(argv);
     return result;

@@ -57,5 +57,9 @@ target_link_libraries(FramebirdCamera PRIVATE
 framebird_configure_target(FramebirdCamera)
 # Virtual camera sources are a Windows 11 feature (NTDDI_WIN10_NI).
 target_compile_definitions(FramebirdCamera PRIVATE NTDDI_VERSION=0x0A00000C)
+# Reproducible output: the app re-runs the elevated setup whenever the DLL bytes
+# change, so a rebuild without camera changes mustn't produce a different file.
+target_compile_options(FramebirdCamera PRIVATE /Brepro)
+target_link_options(FramebirdCamera PRIVATE /Brepro /INCREMENTAL:NO)
 
 add_dependencies(Framebird FramebirdCamera)
