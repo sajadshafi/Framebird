@@ -48,7 +48,7 @@ Run the workflow once so the package carries your Store identity: **Actions → 
 The Store needs a complete listing before automation can take over. In Partner Center, start a submission and fill in:
 
 - **Pricing and availability:** Free.
-- **Properties:** category *Photo & video*; privacy policy URL (required, see below).
+- **Properties:** category *Photo & video*; website, privacy policy and support URLs (see below).
 - **Age ratings:** complete the questionnaire.
 - **Packages:** upload the `.msix` from step 3.
 - **Store listings:** description, at least one screenshot (1366×768 or larger), and optionally a short "What's new" text.
@@ -56,7 +56,16 @@ The Store needs a complete listing before automation can take over. In Partner C
 
 Submit, and wait for it to pass certification.
 
-**Privacy policy URL:** the repository is private, and GitHub Pages on private repositories needs a paid plan. Host the page on the BirdsCode website instead, e.g. `birdscode.com/framebird/privacy`. Its content is short: Framebird collects no data, needs no account, and video travels only over the local link between the phone and the computer.
+**Framebird website:** the pages live on the Framebird site, `framebird.sajadshafi.dev` (its own public repository, `sajadshafi/framebird-site`, served by GitHub Pages). Use these URLs in Partner Center:
+
+| Field | URL |
+| --- | --- |
+| Website | `https://framebird.sajadshafi.dev/` |
+| Privacy policy URL | `https://framebird.sajadshafi.dev/privacy/` |
+| Support contact info | `https://framebird.sajadshafi.dev/support/` |
+| Additional license terms | `https://framebird.sajadshafi.dev/terms/` |
+
+Certification opens every one of these links, and a link that doesn't load fails the submission (policies 10.1.2.7 and 10.5.1). If the site's pages ever move, update these fields before resubmitting.
 
 ### 5. Connect GitHub to Partner Center
 
