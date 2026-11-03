@@ -45,6 +45,7 @@ constexpr UINT kCommandCameraControls = 4007;
 constexpr UINT kCommandUseAuto = 4008;
 constexpr UINT kCommandUseLower = 4009;
 constexpr UINT kCommandRestartNote = 4010;
+constexpr UINT kCommandPhoneApp = 4011;
 
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmCaptionColor = 35;
@@ -847,6 +848,7 @@ void MainWindow::show_more_menu() {
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     if (view_.connected()) {
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, kCommandPhoneApp, to_wide(view_.phone_app_summary()).c_str());
         AppendMenuW(menu, MF_STRING | (panel_.visible() ? MF_CHECKED : 0), kCommandCameraControls,
                     L"Camera settings…");
     }
@@ -866,13 +868,17 @@ void MainWindow::show_more_menu() {
         MessageBoxW(window_, to_wide(view_.camera_detail).c_str(), L"Framebird Camera", MB_OK | MB_ICONWARNING);
         break;
     case kCommandAlwaysOnTop: actions_.set_always_on_top(!view_.always_on_top); break;
-    case kCommandAbout:
-        MessageBoxW(window_,
-                    L"Framebird " FRAMEBIRD_VERSION_WSTRING
-                    L"\nYour iPhone camera, ready on your computer.\n\n"
-                    L"Video stays between your iPhone and this computer.\n\nDesigned by BirdsCode.",
-                    L"About Framebird", MB_OK | MB_ICONINFORMATION);
+    case kCommandAbout: {
+        std::wstring text = L"Framebird " FRAMEBIRD_VERSION_WSTRING
+                            L"\nYour iPhone camera, ready on your computer.\n\n"
+                            L"Video stays between your iPhone and this computer.\n\nDesigned by BirdsCode.";
+        if (view_.connected()) {
+            text += std::format(L"\n\nConnected: {}\n{}", to_wide(view_.device_name),
+                                to_wide(view_.phone_app_summary()));
+        }
+        MessageBoxW(window_, text.c_str(), L"About Framebird", MB_OK | MB_ICONINFORMATION);
         break;
+    }
     default: break;
     }
 }

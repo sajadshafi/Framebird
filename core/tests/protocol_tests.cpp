@@ -99,8 +99,11 @@ TEST_CASE("protocol: HelloAck carries camera capabilities after the presets") {
                          {{CameraControl::Iso, ControlRange::kHasAuto, 25, 3000, 1, 100},
                           {CameraControl::ExposureBias, 0, -800, 800, 10, 0}}}};
 
+    ack.app_version = "0.1.0 (build 42, 1a2b3c4)";
+
     const HelloAck out = round_trip(ack);
     CHECK(out.capabilities == ack.capabilities);
+    CHECK(out.app_version == ack.app_version);
     CHECK(out.capabilities_for(CameraPosition::Back)->control(CameraControl::Iso)->has_auto());
     CHECK(out.capabilities_for(CameraPosition::Front) == nullptr);
     CHECK(out.capabilities[0].control(CameraControl::ExposureBias)->min == -800);
@@ -111,10 +114,13 @@ TEST_CASE("protocol: HelloAck from an older phone has no capabilities") {
     ack.device_name = "Old iPhone";
     ack.presets = {QualityPreset::Auto};
     Packet packet = encode(ack);
-    packet.payload.pop_back(); // drop the empty capability list: what an older phone sends
+    // An older phone ends after the presets: drop the empty capability list (1 byte) and the
+    // empty version string (2 bytes).
+    packet.payload.resize(packet.payload.size() - 3);
     const HelloAck out = std::get<HelloAck>(*decode(packet));
     CHECK(out.device_name == "Old iPhone");
     CHECK(out.capabilities.empty());
+    CHECK(out.app_version.empty());
 }
 
 TEST_CASE("protocol: video mode, controls and camera state round-trip") {

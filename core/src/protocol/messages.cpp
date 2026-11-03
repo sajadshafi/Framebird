@@ -126,6 +126,7 @@ void write_payload(ByteWriter& w, const Message& message) {
                        write_enum_list(w, m.cameras);
                        write_enum_list(w, m.presets);
                        write_capabilities(w, m.capabilities);
+                       w.string(m.app_version);
                    },
                    [&](const StartStream& m) {
                        w.u8(static_cast<uint8_t>(m.camera));
@@ -206,6 +207,9 @@ Message read_payload(MessageType type, ByteReader& r) {
         m.presets = read_enum_list<QualityPreset>(r, read_quality);
         if (r.remaining() > 0) {
             m.capabilities = read_capabilities(r);
+        }
+        if (r.remaining() > 0) {
+            m.app_version = r.string();
         }
         return m;
     }

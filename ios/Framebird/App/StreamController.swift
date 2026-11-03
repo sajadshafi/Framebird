@@ -172,7 +172,8 @@ extension StreamController: StreamServerDelegate {
             server.send(.helloAck(protocolVersion: UInt16(Wire.version), deviceName: UIDeviceName.current,
                                   deviceModel: DeviceMonitor.modelIdentifier, cameras: cameras,
                                   presets: QualityPreset.allCases,
-                                  capabilities: cameras.compactMap { CameraCapture.capabilities(for: $0) }))
+                                  capabilities: cameras.compactMap { CameraCapture.capabilities(for: $0) },
+                                  appVersion: AppInfo.summary))
             server.send(monitor.status)
             publish(.connected(computer: clientName))
 

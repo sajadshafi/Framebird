@@ -105,6 +105,9 @@ struct HelloAck {
     std::vector<QualityPreset> presets;
     // Appended after `presets`; empty from phones that predate it, which only understand presets.
     std::vector<CameraCapabilities> capabilities;
+    // Appended after `capabilities`: the phone app's version, e.g. "0.1.0 (build 42, 1a2b3c4)".
+    // Empty from phones that predate it.
+    std::string app_version;
 
     [[nodiscard]] const CameraCapabilities* capabilities_for(CameraPosition camera) const;
 };

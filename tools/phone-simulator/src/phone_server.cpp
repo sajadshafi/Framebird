@@ -162,7 +162,8 @@ void PhoneServer::serve(net::Socket socket) {
                                   {CameraPosition::Back, CameraPosition::Front},
                                   {QualityPreset::Auto, QualityPreset::HD720p30, QualityPreset::HD1080p30,
                                    QualityPreset::HD1080p60},
-                                  simulated_capabilities()});
+                                  simulated_capabilities(),
+                                  "Simulator"});
         } else if (const auto* start = std::get_if<StartStream>(&*message)) {
             update([&](StreamSettings& s) {
                 s.streaming = true;

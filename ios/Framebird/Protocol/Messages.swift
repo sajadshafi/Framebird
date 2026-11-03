@@ -93,7 +93,8 @@ enum RemoteErrorCode: UInt16 {
 enum Message {
     case hello(protocolVersion: UInt16, clientName: String, clientID: String)
     case helloAck(protocolVersion: UInt16, deviceName: String, deviceModel: String,
-                  cameras: [CameraPosition], presets: [QualityPreset], capabilities: [CameraCapabilities])
+                  cameras: [CameraPosition], presets: [QualityPreset], capabilities: [CameraCapabilities],
+                  appVersion: String)
     case startStream(camera: CameraPosition, quality: QualityPreset)
     case stopStream
     case streamFormat(width: UInt16, height: UInt16, fps: UInt16, sps: Data, pps: Data)
@@ -141,7 +142,7 @@ enum Message {
         switch self {
         case let .hello(version, name, id):
             w.u16(version); w.string(name); w.string(id)
-        case let .helloAck(version, name, model, cameras, presets, capabilities):
+        case let .helloAck(version, name, model, cameras, presets, capabilities, appVersion):
             w.u16(version); w.string(name); w.string(model)
             w.u8(UInt8(cameras.count)); cameras.forEach { w.u8($0.rawValue) }
             w.u8(UInt8(presets.count)); presets.forEach { w.u8($0.rawValue) }
@@ -156,6 +157,7 @@ enum Message {
                     w.i32(range.min); w.i32(range.max); w.i32(range.step); w.i32(range.defaultValue)
                 }
             }
+            w.string(appVersion)
         case let .startStream(camera, quality):
             w.u8(camera.rawValue); w.u8(quality.rawValue)
         case let .streamFormat(width, height, fps, sps, pps):
@@ -218,9 +220,9 @@ enum Message {
             let version = try r.u16(), name = try r.string(), model = try r.string()
             let cameras = try (0 ..< Int(try r.u8())).map { _ in try camera() }
             let presets = try (0 ..< Int(try r.u8())).map { _ in try quality() }
-            // The desktop never receives HelloAck, so capabilities aren't decoded here.
+            // The phone never receives HelloAck, so capabilities and version aren't decoded here.
             return .helloAck(protocolVersion: version, deviceName: name, deviceModel: model,
-                             cameras: cameras, presets: presets, capabilities: [])
+                             cameras: cameras, presets: presets, capabilities: [], appVersion: "")
         case 3: return .startStream(camera: try camera(), quality: try quality())
         case 4: return .stopStream
         case 5:

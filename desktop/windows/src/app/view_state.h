@@ -55,6 +55,17 @@ struct ViewState {
     [[nodiscard]] const protocol::CameraCapabilities* camera_capabilities() const {
         return device_info.capabilities_for(camera);
     }
+
+    // Which Framebird app the connected iPhone runs, for menus and About. Builds before
+    // camera settings report neither a version nor their cameras.
+    [[nodiscard]] std::string phone_app_summary() const {
+        const bool reports_cameras = !device_info.capabilities.empty();
+        if (!device_info.app_version.empty()) {
+            return "iPhone app " + device_info.app_version + (reports_cameras ? "" : " · no camera settings");
+        }
+        return reports_cameras ? "iPhone app: early camera-settings build (no version)"
+                               : "iPhone app: older build without camera settings";
+    }
 };
 
 // User intents raised by the window. Implemented by Application.

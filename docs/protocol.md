@@ -58,7 +58,7 @@ desktop                                  iPhone
 | Type | Name | Direction | Payload |
 | --- | --- | --- | --- |
 | 1 | `Hello` | D → P | `u16 protocol_version`, `string client_name`, `string client_id` |
-| 2 | `HelloAck` | P → D | `u16 protocol_version`, `string device_name`, `string device_model`, `list<u8 camera>`, `list<u8 quality>`, `list<capabilities>` (appended; absent from older phones) |
+| 2 | `HelloAck` | P → D | `u16 protocol_version`, `string device_name`, `string device_model`, `list<u8 camera>`, `list<u8 quality>`, `list<capabilities>`, `string app_version` (both appended; absent from older phones) |
 | 3 | `StartStream` | D → P | `u8 camera`, `u8 quality` |
 | 4 | `StopStream` | D → P | *(empty)* |
 | 5 | `StreamFormat` | P → D | `u8 codec`, `u16 width`, `u16 height`, `u16 fps`, `blob sps`, `blob pps` |
