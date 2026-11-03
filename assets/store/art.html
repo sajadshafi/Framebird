@@ -1,0 +1,116 @@
+<!doctype html>
+<!--
+  Microsoft Store listing art, rendered to PNG by scripts/render-store-art.ps1.
+  ?kind=poster (9:16, 1440x2160), box (1:1, 2160x2160) or tile (1:1, 300x300).
+  The lens mark uses the same geometry as scripts/generate_icon.py, so the art
+  matches the installed app icon.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Framebird store art</title>
+<style>
+  :root {
+    --bg-deep: #0b1117;
+    --bg: #141d26;
+    --text: #eef4f3;
+    --text-secondary: #a9c3bc;
+    --accent: #46c5ae;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    color: var(--text);
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background:
+      radial-gradient(ellipse 70% 45% at 50% 38%, rgba(70, 197, 174, 0.22), transparent 70%),
+      radial-gradient(ellipse 90% 60% at 50% 110%, rgba(57, 189, 235, 0.12), transparent 70%),
+      linear-gradient(160deg, var(--bg) 0%, var(--bg-deep) 100%);
+  }
+
+  .mark { display: block; filter: drop-shadow(0 0 6vmin rgba(70, 197, 174, 0.35)); }
+
+  h1 {
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+
+  .tagline {
+    color: var(--text-secondary);
+    font-weight: 400;
+    text-align: center;
+    line-height: 1.25;
+  }
+
+  .chips {
+    display: flex;
+    gap: 2.2vw;
+    color: var(--text-secondary);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+  }
+
+  .chips span { display: flex; align-items: center; gap: 2.2vw; }
+  .chips span + span::before {
+    content: "";
+    width: 1.1vw;
+    height: 1.1vw;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  /* 9:16 poster: mark, name, tagline, and a quiet line of facts at the bottom */
+  body.poster .mark { width: 44vw; height: 44vw; margin-bottom: 7vw; }
+  body.poster h1 { font-size: 13.5vw; margin-bottom: 4.5vw; }
+  body.poster .tagline { font-size: 5.2vw; }
+  body.poster .chips { position: absolute; bottom: 9vh; font-size: 3.6vw; }
+
+  /* 1:1 box art: mark and name only */
+  body.box .mark { width: 42vw; height: 42vw; margin-bottom: 6vw; }
+  body.box h1 { font-size: 11vw; }
+  body.box .tagline, body.box .chips { display: none; }
+
+  /* 1:1 tile icon: the mark edge to edge, like the app icon */
+  body.tile { background: #101c26; }
+  body.tile .mark { width: 100vw; height: 100vw; filter: none; }
+  body.tile h1, body.tile .tagline, body.tile .chips { display: none; }
+</style>
+</head>
+<body>
+  <svg class="mark" viewBox="0 0 100 100" aria-hidden="true">
+    <defs>
+      <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#83f0d0" />
+        <stop offset="1" stop-color="#39bdeb" />
+      </linearGradient>
+    </defs>
+    <rect class="tile-bg" width="100" height="100" rx="30" fill="#101c26" />
+    <circle cx="50" cy="50" r="30" fill="none" stroke="url(#ring)" stroke-width="6" />
+    <circle cx="50" cy="50" r="19" fill="#17242e" />
+    <circle cx="50" cy="50" r="19.75" fill="none" stroke="#e7f5f4" stroke-width="1.5" />
+    <circle cx="50" cy="50" r="9" fill="url(#ring)" />
+  </svg>
+  <h1>Framebird</h1>
+  <p class="tagline">Your iPhone camera,<br>ready on your PC.</p>
+  <div class="chips"><span>USB or Wi-Fi</span><span>Free</span><span>Private</span></div>
+
+  <script>
+    const kind = new URLSearchParams(location.search).get("kind") || "poster";
+    document.body.className = kind;
+    // The tile icon is full-bleed; the rounded tile is for the larger art.
+    if (kind === "tile") document.querySelector(".tile-bg").setAttribute("rx", "0");
+  </script>
+</body>
+</html>

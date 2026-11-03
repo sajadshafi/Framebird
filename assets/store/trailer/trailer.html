@@ -1,0 +1,697 @@
+<!doctype html>
+<!--
+  Framebird Microsoft Store trailer (1920x1080).
+
+  Everything on screen is a pure function of time: render(t) sets every element's
+  style for second t. render.mjs calls it once per frame and screenshots the page,
+  so the video is frame-exact. Open this file in a browser to preview; it plays
+  in real time, and ?t=12.5 freezes on a moment.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Framebird trailer</title>
+<style>
+  :root {
+    --bg: #070b0f;
+    --text: #eef4f3;
+    --text-2: #a9c3bc;
+    --muted: #6f8288;
+    --accent: #46c5ae;
+    --ready: #54d6ad;
+    --warn: #e6bd68;
+    --ring-a: #83f0d0;
+    --ring-b: #39bdeb;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+
+  body {
+    font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Everything that moves with the "camera" push-in lives in #stage. */
+  #stage { position: absolute; inset: 0; transform-origin: 50% 50%; }
+
+  .layer { position: absolute; inset: 0; opacity: 0; will-change: opacity, transform, filter; }
+
+  .glow {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(120px);
+    opacity: 0;
+  }
+
+  /* Film finishing: vignette, grain and letterbox bars sit above everything. */
+  #vignette {
+    position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse 75% 70% at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.72) 100%);
+  }
+  #grain {
+    position: absolute; inset: -50%; pointer-events: none; opacity: 0.07; mix-blend-mode: overlay;
+  }
+  .bar { position: absolute; left: 0; right: 0; height: 64px; background: #000; }
+  #bar-top { top: 0; }
+  #bar-bottom { bottom: 0; }
+
+  /* Headlines */
+  .headline {
+    position: absolute; left: 0; right: 0; text-align: center;
+    font-weight: 600; letter-spacing: -0.02em; line-height: 1.08;
+  }
+  .headline .soft { color: var(--text-2); font-weight: 400; }
+  .caption {
+    position: absolute; left: 0; right: 0; text-align: center;
+    color: var(--text-2); font-size: 34px; font-weight: 400; letter-spacing: 0.01em;
+  }
+  .accent { color: var(--accent); }
+
+  /* iPhone, drawn in CSS: titanium frame, glass back, Pro camera module. */
+  #phone {
+    position: absolute; left: 50%; top: 50%;
+    width: 380px; height: 780px; margin: -390px 0 0 -190px;
+    transform-style: preserve-3d;
+  }
+  .phone-body {
+    position: absolute; inset: 0; border-radius: 62px;
+    background: linear-gradient(145deg, #2a3138 0%, #11161b 45%, #1b2228 100%);
+    box-shadow: inset 0 0 0 3px #4a535b, inset 0 0 0 9px #0c1014, 0 60px 120px rgba(0, 0, 0, 0.6);
+  }
+  .phone-sheen {
+    position: absolute; inset: 9px; border-radius: 54px;
+    background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.08) 45%, transparent 60%);
+    background-size: 300% 100%;
+  }
+  .camera-module {
+    position: absolute; left: 30px; top: 30px; width: 170px; height: 178px; border-radius: 46px;
+    background: linear-gradient(145deg, #222a31, #12171c);
+    box-shadow: inset 0 0 0 2px #3c454d, 0 8px 20px rgba(0, 0, 0, 0.5);
+  }
+  .lens {
+    position: absolute; width: 66px; height: 66px; border-radius: 50%;
+    background: radial-gradient(circle at 38% 35%, #2c3a45 0%, #0a0f13 55%, #020304 100%);
+    box-shadow: inset 0 0 0 5px #1a2026, inset 0 0 0 7px #3a434b, 0 3px 8px rgba(0, 0, 0, 0.6);
+  }
+  .lens::after {
+    content: ""; position: absolute; inset: 20px; border-radius: 50%;
+    background: radial-gradient(circle, var(--ring-a), var(--ring-b));
+    opacity: var(--lens-glow, 0);
+    box-shadow: 0 0 calc(var(--lens-glow, 0) * 40px) var(--accent);
+  }
+  .lens.l1 { left: 14px; top: 14px; }
+  .lens.l2 { left: 14px; top: 98px; }
+  .lens.l3 { left: 92px; top: 56px; }
+  .flash { position: absolute; left: 112px; top: 18px; width: 20px; height: 20px; border-radius: 50%;
+           background: radial-gradient(circle, #f4efe2, #8d8a80); }
+  .phone-logo {
+    position: absolute; left: 50%; top: 50%; width: 70px; height: 70px; margin: -35px 0 0 -35px;
+    opacity: 0.18;
+  }
+
+  /* Laptop/PC window, built from the brand interface concept. */
+  #window {
+    position: absolute; width: 1200px; height: 750px; left: 50%; top: 50%; margin: -375px 0 0 -600px;
+    border-radius: 34px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 50px 140px rgba(0, 0, 0, 0.7), 0 0 120px rgba(70, 197, 174, 0.12);
+  }
+  #window img { width: 100%; height: 100%; display: block; }
+  /* Live status pill, covering the concept's static "Ready". */
+  #status {
+    position: absolute; right: 40px; top: 40px; height: 44px; min-width: 190px; padding: 0 16px 0 18px;
+    display: flex; align-items: center; justify-content: flex-end; gap: 12px;
+    background: #151e27; border-radius: 20px;
+    font-size: 19px; color: var(--text-2);
+  }
+  #status i { width: 13px; height: 13px; border-radius: 50%; display: block; }
+  /* Darkens the preview until the camera starts. */
+  #preview-cover {
+    position: absolute; left: 52px; top: 131px; width: 1095px; height: 478px; border-radius: 22px;
+    background: #0b1117; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  }
+  #preview-cover .msg { font-size: 30px; font-weight: 600; }
+  #preview-cover .sub { font-size: 20px; color: var(--text-2); }
+  #preview-cover .spinner {
+    width: 54px; height: 54px; border-radius: 50%;
+    border: 4px solid rgba(70, 197, 174, 0.2); border-top-color: var(--accent);
+  }
+
+  /* The live feed: an illustrated (fictional) person on a call, drawn once in
+     #callee and shown in every feed through <use>, so all copies move together. */
+  #preview-video {
+    position: absolute; left: 52px; top: 131px; width: 1095px; height: 478px; border-radius: 22px;
+    overflow: hidden; background: #0b1117;
+  }
+  .callee-view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .live-pill {
+    position: absolute; display: flex; align-items: center; gap: 9px; padding: 0 14px; height: 34px;
+    border-radius: 17px; background: rgba(16, 26, 32, 0.72); font-size: 15px; font-weight: 600;
+    letter-spacing: 0.06em; color: var(--text);
+  }
+  .live-pill i { width: 9px; height: 9px; border-radius: 50%; background: var(--ready); display: block; }
+
+  /* Connection lines between phone and PC */
+  #links { position: absolute; inset: 0; }
+  .link-label {
+    position: absolute; font-size: 28px; font-weight: 600; letter-spacing: 0.04em; color: var(--text);
+    padding: 10px 22px; border-radius: 26px; background: rgba(16, 26, 32, 0.8);
+    box-shadow: 0 0 0 1px rgba(70, 197, 174, 0.35);
+  }
+
+  /* "Your apps" scene: generic call / stream windows, no third-party logos */
+  .app {
+    position: absolute; width: 560px; height: 380px; border-radius: 22px; overflow: hidden;
+    background: #11181f; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 40px 90px rgba(0, 0, 0, 0.6);
+  }
+  .app .bar-app {
+    height: 46px; display: flex; align-items: center; gap: 9px; padding: 0 18px;
+    background: #182029; font-size: 17px; color: var(--text-2);
+  }
+  .app .bar-app b { width: 11px; height: 11px; border-radius: 50%; background: #2e3a44; display: block; }
+  .app .bar-app span { margin-left: 10px; }
+  .app .feed {
+    position: absolute; left: 14px; top: 60px; right: 14px; bottom: 62px; border-radius: 14px; overflow: hidden;
+    background: #0b1117;
+  }
+  .app .chip {
+    position: absolute; left: 14px; bottom: 14px; height: 36px; padding: 0 16px; border-radius: 18px;
+    background: #1d2833; display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--text);
+  }
+  .app .chip i { width: 10px; height: 10px; border-radius: 50%; background: var(--ready); display: block; }
+  .app .rec {
+    position: absolute; right: 14px; bottom: 14px; height: 36px; padding: 0 16px; border-radius: 18px;
+    display: flex; align-items: center; font-size: 15px; font-weight: 600;
+  }
+  .app-name {
+    position: absolute; width: 560px; text-align: center; font-size: 30px; font-weight: 600; color: var(--text);
+  }
+
+  /* Privacy scene */
+  .device-icon { position: absolute; fill: none; stroke: var(--text); stroke-width: 3; }
+
+  /* End card */
+  #mark { position: absolute; left: 50%; top: 50%; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="glow" id="glow-a" style="width:900px;height:900px;background:#1f6f62;"></div>
+  <div class="glow" id="glow-b" style="width:800px;height:800px;background:#185e7a;"></div>
+
+  <!-- 1. Opening lines -->
+  <div class="layer" id="s-open">
+    <div class="headline" id="open-1" style="top:430px;font-size:92px;"><span class="soft">The best camera you own</span></div>
+    <div class="headline" id="open-2" style="top:430px;font-size:92px;">is already in your pocket.</div>
+  </div>
+
+  <!-- 2. The iPhone -->
+  <div class="layer" id="s-phone">
+    <div id="phone">
+      <div class="phone-body"></div>
+      <div class="phone-sheen" id="sheen"></div>
+      <div class="camera-module">
+        <div class="lens l1"></div><div class="lens l2"></div><div class="lens l3"></div>
+        <div class="flash"></div>
+      </div>
+      <svg class="phone-logo" viewBox="0 0 100 100"><circle cx="50" cy="50" r="30" fill="none" stroke="#fff" stroke-width="6"/><circle cx="50" cy="50" r="9" fill="#fff"/></svg>
+    </div>
+  </div>
+
+  <!-- 3. Connection -->
+  <div class="layer" id="s-link">
+    <svg id="links" viewBox="0 0 1920 1080">
+      <defs>
+        <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#83f0d0"/><stop offset="1" stop-color="#39bdeb"/>
+        </linearGradient>
+        <filter id="soft"><feGaussianBlur stdDeviation="6"/></filter>
+      </defs>
+      <!-- small phone on the left, PC on the right -->
+      <g id="mini-phone" transform="translate(300 360)">
+        <rect width="190" height="390" rx="34" fill="#151c22" stroke="#4a535b" stroke-width="3"/>
+        <rect x="16" y="16" width="86" height="90" rx="24" fill="#0e1318"/>
+        <circle cx="42" cy="42" r="16" fill="#05080a" stroke="#3a434b" stroke-width="3"/>
+        <circle cx="42" cy="80" r="16" fill="#05080a" stroke="#3a434b" stroke-width="3"/>
+        <circle cx="78" cy="61" r="16" fill="#05080a" stroke="#3a434b" stroke-width="3"/>
+        <circle id="mini-lens" cx="42" cy="42" r="7" fill="#46c5ae"/>
+      </g>
+      <g id="mini-pc" transform="translate(1190 330)">
+        <rect width="460" height="300" rx="20" fill="#121a21" stroke="#3a4651" stroke-width="3"/>
+        <rect x="20" y="20" width="420" height="230" rx="12" fill="#0b1117"/>
+        <rect x="150" y="300" width="160" height="36" fill="#1a232b"/>
+        <rect x="100" y="334" width="260" height="12" rx="6" fill="#26313b"/>
+        <circle cx="230" cy="135" r="34" fill="none" stroke="url(#beam)" stroke-width="8"/>
+        <circle cx="230" cy="135" r="11" fill="#46c5ae"/>
+      </g>
+      <!-- USB: a solid cable curve. Wi-Fi: a dotted arc above it. -->
+      <path id="usb-path" d="M395 750 C 520 900, 900 900, 1100 760 S 1300 690, 1420 690" fill="none"
+            stroke="url(#beam)" stroke-width="7" stroke-linecap="round"/>
+      <path id="usb-glow" d="M395 750 C 520 900, 900 900, 1100 760 S 1300 690, 1420 690" fill="none"
+            stroke="#46c5ae" stroke-width="20" stroke-linecap="round" filter="url(#soft)" opacity="0.5"/>
+      <path id="wifi-path" d="M470 360 C 700 120, 1050 120, 1260 320" fill="none"
+            stroke="url(#beam)" stroke-width="7" stroke-linecap="round" stroke-dasharray="2 22"/>
+      <circle id="usb-dot" r="11" fill="#e7fff8"/>
+      <circle id="wifi-dot" r="11" fill="#e7fff8"/>
+    </svg>
+    <div class="link-label" id="lbl-wifi" style="left:800px;top:150px;">Wi-Fi</div>
+    <div class="link-label" id="lbl-usb" style="left:820px;top:860px;">USB</div>
+  </div>
+
+  <!-- 4. The Framebird window -->
+  <div class="layer" id="s-window">
+    <div id="window">
+      <img src="../../brand/framebird-interface.svg" alt="">
+      <div id="preview-video"><svg class="callee-view" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice"><use href="#callee"/></svg></div>
+      <div class="live-pill" id="preview-pill" style="left:80px;top:156px;"><i></i>LIVE PREVIEW</div>
+      <div id="status"><i></i><span>Searching</span></div>
+      <div id="preview-cover">
+        <div class="spinner" id="spinner"></div>
+        <div class="msg" id="cover-msg">Looking for your iPhone</div>
+        <div class="sub" id="cover-sub">Connect with USB or the same Wi-Fi network</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Your apps -->
+  <div class="layer" id="s-apps">
+    <div class="app" id="app-1"><div class="bar-app"><b></b><b></b><b></b><span>Video call</span></div>
+      <div class="feed"><svg class="callee-view" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice"><use href="#callee"/></svg></div>
+      <div class="chip"><i></i>Framebird Camera</div>
+      <div class="rec" style="background:#c9443f;color:#fff;">Leave</div></div>
+    <div class="app" id="app-2"><div class="bar-app"><b></b><b></b><b></b><span>Meeting</span></div>
+      <div class="feed"><svg class="callee-view" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice"><use href="#callee"/></svg></div>
+      <div class="chip"><i></i>Framebird Camera</div>
+      <div class="rec" style="background:#2b5fd1;color:#fff;">Share</div></div>
+    <div class="app" id="app-3"><div class="bar-app"><b></b><b></b><b></b><span>Studio</span></div>
+      <div class="feed"><svg class="callee-view" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice"><use href="#callee"/></svg></div>
+      <div class="chip"><i></i>Framebird Camera</div>
+      <div class="rec" style="background:#2d3a45;color:#ff6b6b;">● LIVE</div></div>
+    <div class="app-name" id="name-1">Teams</div>
+    <div class="app-name" id="name-2">Zoom · Meet</div>
+    <div class="app-name" id="name-3">OBS</div>
+  </div>
+
+  <!-- 6. Privacy -->
+  <div class="layer" id="s-private">
+    <svg viewBox="0 0 1920 1080" style="position:absolute;inset:0">
+      <g id="p-phone" transform="translate(620 300)" class="device-icon">
+        <rect width="120" height="230" rx="24" stroke="#eef4f3" stroke-width="5" fill="none"/>
+        <circle cx="34" cy="34" r="10" fill="#46c5ae" stroke="none"/>
+      </g>
+      <g id="p-pc" transform="translate(1110 310)">
+        <rect width="290" height="190" rx="16" stroke="#eef4f3" stroke-width="5" fill="none"/>
+        <rect x="100" y="190" width="90" height="26" fill="#eef4f3"/>
+        <rect x="60" y="214" width="170" height="10" rx="5" fill="#eef4f3"/>
+      </g>
+      <path id="p-line" d="M760 415 L 1090 415" stroke="url(#beam)" stroke-width="8" stroke-linecap="round" fill="none"/>
+      <g id="p-cloud" transform="translate(860 120)">
+        <path d="M60 110 a40 40 0 0 1 4-79 a55 55 0 0 1 104 12 a36 36 0 0 1 4 67 z" fill="none" stroke="#6f8288" stroke-width="5"/>
+        <path id="p-cross" d="M40 20 L 190 130" stroke="#f27770" stroke-width="7" stroke-linecap="round"/>
+      </g>
+    </svg>
+    <div class="headline" id="priv-1" style="top:640px;font-size:76px;">No account. No cloud.</div>
+    <div class="caption" id="priv-2" style="top:752px;">Video goes straight from your iPhone to your PC.</div>
+  </div>
+
+  <!-- 7. End card -->
+  <div class="layer" id="s-end">
+    <svg id="mark" viewBox="0 0 100 100" style="width:300px;height:300px;margin:-300px 0 0 -150px;">
+      <defs><linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#83f0d0"/><stop offset="1" stop-color="#39bdeb"/></linearGradient></defs>
+      <rect width="100" height="100" rx="30" fill="#101c26"/>
+      <circle id="end-ring" cx="50" cy="50" r="30" fill="none" stroke="url(#ring)" stroke-width="6" pathLength="100"/>
+      <circle cx="50" cy="50" r="19" fill="#17242e"/>
+      <circle cx="50" cy="50" r="19.75" fill="none" stroke="#e7f5f4" stroke-width="1.5"/>
+      <circle id="end-core" cx="50" cy="50" r="9" fill="url(#ring)"/>
+    </svg>
+    <div class="headline" id="end-name" style="top:600px;font-size:120px;">Framebird</div>
+    <div class="caption" id="end-tag" style="top:745px;font-size:40px;">Your iPhone camera, ready on your PC.</div>
+    <div class="caption" id="end-cta" style="top:830px;font-size:30px;color:#46c5ae;font-weight:600;letter-spacing:0.08em;">FREE ON THE MICROSOFT STORE</div>
+  </div>
+</div>
+
+
+<!-- The person on the call: a fictional character, drawn once and shown in every feed. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#dccab3"/><stop offset=".55" stop-color="#ad9d8a"/><stop offset="1" stop-color="#5d716d"/>
+    </linearGradient>
+    <linearGradient id="shaft" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0" stop-color="#fff8ec" stop-opacity=".55"/><stop offset="1" stop-color="#fff8ec" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="skin" cx=".4" cy=".36" r=".78">
+      <stop offset="0" stop-color="#f2c7a4"/><stop offset=".6" stop-color="#dba27e"/><stop offset="1" stop-color="#b3795a"/>
+    </radialGradient>
+    <linearGradient id="neck-shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a86e50"/><stop offset=".5" stop-color="#cf946f"/><stop offset="1" stop-color="#d9a07c"/>
+    </linearGradient>
+    <linearGradient id="sweater" x1="0" y1="0" x2="1" y2="0.3">
+      <stop offset="0" stop-color="#efdfc7"/><stop offset=".55" stop-color="#d6c1a2"/><stop offset="1" stop-color="#9c8770"/>
+    </linearGradient>
+    <linearGradient id="hair" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5a3d2e"/><stop offset=".45" stop-color="#2d1f19"/><stop offset="1" stop-color="#160f0d"/>
+    </linearGradient>
+    <radialGradient id="rim" cx="1" cy=".45" r=".6">
+      <stop offset="0" stop-color="#7fe0cc" stop-opacity=".28"/><stop offset="1" stop-color="#7fe0cc" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="key" cx="0" cy=".3" r=".8">
+      <stop offset="0" stop-color="#fff3df" stop-opacity=".22"/><stop offset="1" stop-color="#fff3df" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="dof" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="13"/></filter>
+    <filter id="soft-shadow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="18"/></filter>
+
+    <g id="callee">
+      <rect width="1600" height="900" fill="url(#wall)"/>
+
+      <!-- Background, out of focus: window, bookshelf, plant, lamp -->
+      <g filter="url(#dof)">
+        <rect x="-40" y="40" width="380" height="560" rx="6" fill="#f6f1e7"/>
+        <rect x="140" y="40" width="14" height="560" fill="#c9bba8"/>
+        <rect x="-40" y="310" width="380" height="14" fill="#c9bba8"/>
+        <rect x="1100" y="90" width="400" height="680" rx="8" fill="#4b3b2f"/>
+        <g fill="#3a2d24"><rect x="1100" y="300" width="400" height="16"/><rect x="1100" y="520" width="400" height="16"/></g>
+        <g>
+          <rect x="1130" y="170" width="34" height="130" fill="#8d5a46"/><rect x="1168" y="190" width="28" height="110" fill="#3f6f73"/>
+          <rect x="1200" y="160" width="40" height="140" fill="#c4a35a"/><rect x="1246" y="200" width="30" height="100" fill="#6b7f5a"/>
+          <rect x="1300" y="180" width="36" height="120" fill="#a8604f"/><rect x="1342" y="210" width="90" height="90" rx="40" fill="#d8cdb8"/>
+          <rect x="1140" y="390" width="30" height="130" fill="#596f8c"/><rect x="1174" y="410" width="38" height="110" fill="#b88c5c"/>
+          <rect x="1260" y="420" width="120" height="100" rx="10" fill="#7a9a80"/><rect x="1400" y="380" width="34" height="140" fill="#8b4f4f"/>
+        </g>
+        <rect x="300" y="650" width="130" height="150" rx="12" fill="#8a6a50"/>
+        <g fill="#4f7a52">
+          <ellipse cx="300" cy="560" rx="70" ry="26" transform="rotate(-35 300 560)"/>
+          <ellipse cx="400" cy="520" rx="80" ry="28" transform="rotate(30 400 520)"/>
+          <ellipse cx="350" cy="470" rx="70" ry="24" transform="rotate(-70 350 470)"/>
+          <ellipse cx="430" cy="600" rx="70" ry="24" transform="rotate(10 430 600)"/>
+          <ellipse cx="290" cy="630" rx="60" ry="22" transform="rotate(-10 290 630)"/>
+        </g>
+        <circle cx="1530" cy="150" r="46" fill="#ffe2b0" opacity=".8"/>
+        <circle cx="1040" cy="120" r="24" fill="#fff1d6" opacity=".55"/>
+        <circle cx="560" cy="160" r="18" fill="#fff1d6" opacity=".45"/>
+      </g>
+      <polygon points="0,40 340,40 1200,900 0,900" fill="url(#shaft)" opacity=".5"/>
+
+      <!-- The person -->
+      <ellipse cx="800" cy="900" rx="380" ry="80" fill="#000" opacity=".25" filter="url(#soft-shadow)"/>
+      <g id="person">
+        <path d="M684 330 C 672 230 752 246 800 246 C 902 244 932 318 922 420 C 926 520 948 600 934 662 L 666 662 C 652 600 674 520 680 420 Z" fill="url(#hair)"/>
+        <path d="M462 900 C 474 760 556 692 676 670 C 718 662 758 642 800 642 C 842 642 882 662 924 670 C 1044 692 1126 760 1138 900 Z" fill="url(#sweater)"/>
+        <path d="M600 760 C 640 800 650 860 646 900 M1000 760 C 960 800 950 860 954 900" stroke="#b39d80" stroke-width="5" fill="none" opacity=".6"/>
+        <path d="M760 516 L 760 652 C 780 672 820 672 840 652 L 840 516 Z" fill="url(#neck-shade)"/>
+        <path d="M712 652 C 752 694 848 694 888 652 C 880 680 836 706 800 706 C 764 706 720 680 712 652 Z" fill="#c4ad8b"/>
+
+        <g id="head">
+          <ellipse cx="692" cy="432" rx="17" ry="27" fill="#d29875"/>
+          <ellipse cx="908" cy="432" rx="17" ry="27" fill="#d29875"/>
+          <circle cx="690" cy="464" r="5" fill="#e3c06a"/><circle cx="910" cy="464" r="5" fill="#e3c06a"/>
+          <ellipse cx="800" cy="420" rx="110" ry="134" fill="url(#skin)"/>
+          <ellipse cx="740" cy="470" rx="26" ry="13" fill="#e8907a" opacity=".22"/>
+          <ellipse cx="860" cy="470" rx="26" ry="13" fill="#e8907a" opacity=".22"/>
+
+          <g id="brows" stroke="#3b2820" stroke-width="6" stroke-linecap="round" fill="none">
+            <path d="M724 383 C 740 372 765 370 782 377"/>
+            <path d="M818 377 C 835 370 860 372 876 383"/>
+          </g>
+          <g id="eye-l" transform="translate(757 412)">
+            <g class="eye">
+              <ellipse rx="21" ry="12" fill="#fbf6f2"/>
+              <g class="iris"><circle r="10.5" fill="#5a3b28"/><circle r="5" fill="#1b1210"/><circle cx="-3.5" cy="-3.5" r="2.8" fill="#fff"/></g>
+              <path d="M-23 -1 C -11 -15 11 -15 23 -3" stroke="#2a1c17" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+            </g>
+          </g>
+          <g id="eye-r" transform="translate(843 412)">
+            <g class="eye">
+              <ellipse rx="21" ry="12" fill="#fbf6f2"/>
+              <g class="iris"><circle r="10.5" fill="#5a3b28"/><circle r="5" fill="#1b1210"/><circle cx="-3.5" cy="-3.5" r="2.8" fill="#fff"/></g>
+              <path d="M-23 -3 C -11 -15 11 -15 23 -1" stroke="#2a1c17" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+            </g>
+          </g>
+          <path d="M801 426 C 797 450 791 462 799 468 C 805 471 813 468 815 462" stroke="#b07454" stroke-width="3" fill="none" opacity=".75" stroke-linecap="round"/>
+
+          <g id="mouth" transform="translate(800 506)">
+            <path id="mouth-open" fill="#6e2f2c"/>
+            <rect id="teeth" x="-18" y="-1" width="36" height="6" rx="3" fill="#fbf4ef"/>
+            <path id="lip-upper" stroke="#b5615a" stroke-width="4.5" fill="none" stroke-linecap="round"/>
+            <path id="lip-lower" stroke="#c46f66" stroke-width="5" fill="none" stroke-linecap="round"/>
+          </g>
+
+          <path d="M690 404 C 690 300 750 266 812 268 C 882 270 920 322 916 412 C 892 350 852 318 800 316 C 758 328 718 362 690 404 Z" fill="url(#hair)"/>
+          <path d="M760 300 C 800 286 846 292 878 318" stroke="#7a5442" stroke-width="5" fill="none" opacity=".45" stroke-linecap="round"/>
+        </g>
+
+        <g id="hand">
+          <rect x="-46" y="70" width="92" height="140" rx="30" fill="url(#sweater)"/>
+          <ellipse cx="0" cy="20" rx="46" ry="56" fill="#dca37f"/>
+          <g fill="#dca37f">
+            <rect x="-40" y="-74" width="20" height="78" rx="10"/>
+            <rect x="-16" y="-92" width="21" height="96" rx="10.5"/>
+            <rect x="9" y="-86" width="20" height="90" rx="10"/>
+            <rect x="32" y="-62" width="18" height="70" rx="9"/>
+            <rect x="-74" y="-6" width="20" height="58" rx="10" transform="rotate(-38 -64 24)"/>
+          </g>
+        </g>
+      </g>
+
+      <rect width="1600" height="900" fill="url(#key)"/>
+      <rect width="1600" height="900" fill="url(#rim)"/>
+    </g>
+  </defs>
+</svg>
+<canvas id="grain" width="960" height="540"></canvas>
+<div id="vignette"></div>
+<div class="bar" id="bar-top"></div>
+<div class="bar" id="bar-bottom"></div>
+
+<script>
+  const DURATION = 46;
+
+  // ---- timing helpers ----------------------------------------------------
+  const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+  const seg = (t, a, b) => clamp((t - a) / (b - a));
+  const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+  const easeInOut = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const lerp = (a, b, x) => a + (b - a) * x;
+  // 0 before `a`, eases to 1 by `b`, holds, eases back to 0 between `c` and `d`.
+  const window4 = (t, a, b, c, d) => easeInOut(seg(t, a, b)) * (1 - easeInOut(seg(t, c, d)));
+
+  const $ = (id) => document.getElementById(id);
+  const style = (id, props) => Object.assign($(id).style, props);
+
+  // Text reveal: rises, sharpens and tightens as it fades in; blurs out.
+  function reveal(id, t, a, b, c, d, rise = 30) {
+    const inn = easeOut(seg(t, a, b));
+    const out = easeInOut(seg(t, c, d));
+    style(id, {
+      opacity: inn * (1 - out),
+      transform: `translateY(${(1 - inn) * rise - out * 12}px)`,
+      filter: `blur(${(1 - inn) * 14 + out * 10}px)`,
+      letterSpacing: `${(1 - inn) * 0.06 - 0.02}em`,
+    });
+  }
+
+  // Film grain: a fixed noise texture, nudged every frame (deterministic).
+  const grain = $("grain");
+  (() => {
+    const g = grain.getContext("2d");
+    const img = g.createImageData(grain.width, grain.height);
+    let seed = 7;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = rand() * 255;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+  })();
+
+  // ---- the timeline --------------------------------------------------------
+  function render(t) {
+    // A slow push-in across the whole film, plus a gentle drift.
+    style("stage", { transform: `scale(${1.0 + 0.04 * (t / DURATION)})` });
+    const gx = (t * 13) % 7, gy = (t * 29) % 11;
+    style("grain", { transform: `translate(${gx * 3}px, ${gy * 2}px) scale(2.2)` });
+
+    // Ambient light that follows the action.
+    const glowA = 0.55 * window4(t, 4, 7, 40, 43) + 0.75 * window4(t, 39.5, 41.5, 45, 46.5);
+    style("glow-a", { opacity: glowA, left: `${lerp(560, 760, Math.sin(t / 7) * 0.5 + 0.5)}px`, top: `${lerp(40, 200, Math.cos(t / 9) * 0.5 + 0.5)}px` });
+    style("glow-b", { opacity: 0.45 * window4(t, 10, 13, 38, 41), left: `${lerp(700, 900, Math.cos(t / 6) * 0.5 + 0.5)}px`, top: "320px" });
+
+    // Letterbox bars close in at the end card for the "title" moment.
+    const bars = 64 + 26 * easeInOut(seg(t, 40, 42));
+    style("bar-top", { height: `${bars}px` });
+    style("bar-bottom", { height: `${bars}px` });
+
+    // 1. Opening (0–5.5 s)
+    style("s-open", { opacity: 1 });
+    reveal("open-1", t, 0.4, 1.8, 2.6, 3.2);
+    reveal("open-2", t, 3.1, 4.3, 5.2, 5.9);
+
+    // 2. The iPhone (5.5–11.5 s): rises, turns, lens ignites
+    const p = window4(t, 5.4, 6.6, 10.9, 11.7);
+    style("s-phone", { opacity: p });
+    const turn = easeInOut(seg(t, 5.4, 10.8));
+    style("phone", {
+      transform: `perspective(1800px) translateY(${(1 - easeOut(seg(t, 5.4, 7.2))) * 220}px) ` +
+                 `rotateY(${lerp(-34, 18, turn)}deg) rotateX(${lerp(14, 4, turn)}deg) rotateZ(${lerp(-8, 3, turn)}deg) ` +
+                 `scale(${lerp(0.82, 1.02, turn)})`,
+    });
+    style("sheen", { backgroundPosition: `${lerp(120, -40, turn)}% 0` });
+    document.querySelectorAll(".lens").forEach((l, i) =>
+      l.style.setProperty("--lens-glow", easeOut(seg(t, 7.6 + i * 0.25, 8.8 + i * 0.25))));
+
+    // 3. Connection (11.5–17.5 s)
+    const k = window4(t, 11.3, 12.3, 16.8, 17.6);
+    style("s-link", { opacity: k });
+    const draw = (id, a, b) => {
+      const path = $(id);
+      const len = path.getTotalLength();
+      const x = easeInOut(seg(t, a, b));
+      path.style.strokeDasharray = id === "wifi-path" ? "2 22" : `${len}`;
+      path.style.strokeDashoffset = id === "wifi-path" ? `${-t * 60}` : `${len * (1 - x)}`;
+      path.style.opacity = id === "wifi-path" ? x : 1;
+      return { path, len, x };
+    };
+    const usb = draw("usb-path", 12.4, 14.2);
+    draw("usb-glow", 12.4, 14.2);
+    const wifi = draw("wifi-path", 13.4, 15.0);
+    const travel = (dot, info, a, period) => {
+      const phase = ((t - a) / period) % 1;
+      const pt = info.path.getPointAtLength(info.len * phase);
+      style(dot, { opacity: info.x >= 1 && t > a ? 1 : 0 });
+      $(dot).setAttribute("cx", pt.x);
+      $(dot).setAttribute("cy", pt.y);
+    };
+    travel("usb-dot", usb, 14.2, 1.2);
+    travel("wifi-dot", wifi, 15.0, 1.4);
+    reveal("lbl-usb", t, 13.6, 14.4, 16.8, 17.4, 16);
+    reveal("lbl-wifi", t, 14.6, 15.4, 16.8, 17.4, 16);
+    $("mini-lens").setAttribute("opacity", 0.4 + 0.6 * (Math.sin(t * 5) * 0.5 + 0.5));
+
+    // 4. Framebird window (17.5–26.5 s): Searching -> Ready -> Live
+    const w = window4(t, 17.3, 18.6, 25.9, 26.8);
+    style("s-window", { opacity: w });
+    const enter = easeOut(seg(t, 17.3, 19.0));
+    style("window", {
+      transform: `perspective(2200px) translateY(${(1 - enter) * 120}px) rotateX(${(1 - enter) * 12}deg) scale(${lerp(0.9, 1, enter)})`,
+    });
+    const state = t < 20.6 ? "Searching" : t < 22.4 ? "Ready" : "Live";
+    const dot = { Searching: "#6f8288", Ready: "#54d6ad", Live: "#54d6ad" }[state];
+    $("status").querySelector("span").textContent = state;
+    style("status", { color: state === "Live" ? "#eef4f3" : "#a9c3bc" });
+    $("status").querySelector("i").style.background = dot;
+    $("status").querySelector("i").style.boxShadow =
+      state === "Live" ? `0 0 ${10 + 8 * Math.sin(t * 6)}px #54d6ad` : "none";
+    $("cover-msg").textContent = t < 20.6 ? "Looking for your iPhone" : "iPhone is ready";
+    $("cover-sub").textContent = t < 20.6 ? "Connect with USB or the same Wi-Fi network" : "Press Start camera";
+    style("spinner", { transform: `rotate(${t * 360}deg)`, opacity: t < 20.6 ? 1 : 0 });
+    style("preview-cover", { opacity: 1 - easeInOut(seg(t, 22.4, 23.6)) });
+    // The message leaves first, so it never fades out over the live picture.
+    const message = 1 - easeOut(seg(t, 22.2, 22.5));
+    for (const id of ["cover-msg", "cover-sub"]) style(id, { opacity: message });
+
+    // 5. Your apps (26.5–34 s)
+    const a5 = window4(t, 26.3, 27.3, 33.4, 34.2);
+    style("s-apps", { opacity: a5 });
+    const apps = [
+      { id: "app-1", name: "name-1", x: 230, y: 290, delay: 26.6 },
+      { id: "app-2", name: "name-2", x: 680, y: 380, delay: 27.0 },
+      { id: "app-3", name: "name-3", x: 1130, y: 290, delay: 27.4 },
+    ];
+    for (const app of apps) {
+      const e = easeOut(seg(t, app.delay, app.delay + 1.1));
+      style(app.id, {
+        left: `${app.x}px`, top: `${app.y + (1 - e) * 80}px`, opacity: e,
+        transform: `perspective(1600px) rotateY(${(app.x < 600 ? 10 : app.x > 1000 ? -10 : 0) * (1 - e * 0.6)}deg)`,
+        zIndex: app.id === "app-2" ? 2 : 1,
+      });
+      style(app.name, { left: `${app.x}px`, top: `${app.y + 400}px` });
+      reveal(app.name, t, app.delay + 0.7, app.delay + 1.5, 33.4, 34.0, 12);
+    }
+
+    // 6. Privacy (34–40 s)
+    const v = window4(t, 33.9, 34.8, 39.4, 40.2);
+    style("s-private", { opacity: v });
+    const line = $("p-line");
+    const ll = line.getTotalLength();
+    line.style.strokeDasharray = `${ll}`;
+    line.style.strokeDashoffset = `${ll * (1 - easeInOut(seg(t, 34.6, 35.8)))}`;
+    const cross = $("p-cross");
+    const cl = cross.getTotalLength();
+    cross.style.strokeDasharray = `${cl}`;
+    cross.style.strokeDashoffset = `${cl * (1 - easeInOut(seg(t, 36.0, 36.8)))}`;
+    style("p-cloud", { opacity: easeOut(seg(t, 35.4, 36.0)) });
+    reveal("priv-1", t, 36.2, 37.2, 39.4, 40.0);
+    reveal("priv-2", t, 36.9, 37.9, 39.4, 40.0, 16);
+
+    // 7. End card (40–46 s)
+    style("s-end", { opacity: easeInOut(seg(t, 40.0, 41.0)) * (1 - easeInOut(seg(t, 45.2, 46))) });
+    const m = easeOut(seg(t, 40.0, 41.6));
+    style("mark", { transform: `scale(${lerp(0.7, 1, m)})`, filter: `drop-shadow(0 0 ${40 * m}px rgba(70,197,174,0.55))` });
+    const ring = $("end-ring");
+    ring.style.strokeDasharray = "100";
+    ring.style.strokeDashoffset = `${100 * (1 - easeInOut(seg(t, 40.2, 41.8)))}`;
+    $("end-core").setAttribute("r", 9 * easeOut(seg(t, 41.4, 42.0)));
+    reveal("end-name", t, 41.6, 42.6, 47, 48);
+    reveal("end-tag", t, 42.4, 43.4, 47, 48, 16);
+    reveal("end-cta", t, 43.2, 44.2, 47, 48, 12);
+  }
+
+  // The person on the call: breathing, small head movements, blinking, a wave as
+  // the camera goes live, then talking through the meeting scenes.
+  function animatePerson(t) {
+    const breathe = 1 + 0.007 * Math.sin(t * 2.1);
+    $("person").setAttribute("transform", `translate(800 900) scale(1 ${breathe}) translate(-800 -900)`);
+
+    const tilt = 2.4 * Math.sin(t * 0.9) + 1.1 * Math.sin(t * 2.3 + 1);
+    const bob = 3 * Math.sin(t * 1.7);
+    $("head").setAttribute("transform", `translate(${1.5 * Math.sin(t * 0.6)} ${bob}) rotate(${tilt} 800 560)`);
+
+    // A quick blink every few seconds.
+    const phase = (t + 0.4) % 3.6;
+    const lid = phase < 0.14 ? Math.max(0.08, Math.abs(phase - 0.07) / 0.07) : 1;
+    const look = 2.2 * Math.sin(t * 0.7);
+    for (const id of ["eye-l", "eye-r"]) {
+      $(id).querySelector(".eye").setAttribute("transform", `scale(1 ${lid})`);
+      $(id).querySelector(".iris").setAttribute("transform", `translate(${look} 0)`);
+    }
+
+    // Waves hello right as the preview goes live.
+    const wave = easeOut(seg(t, 22.7, 23.3)) * (1 - easeInOut(seg(t, 25.0, 25.8)));
+    $("hand").setAttribute("transform",
+      `translate(1060 ${700 + (1 - wave) * 360}) rotate(${-8 + 16 * Math.sin(t * 9)})`);
+    $("brows").setAttribute("transform", `translate(0 ${-5 * wave})`);
+
+    // Talking: syllable-like openings in phrases, with short pauses.
+    const phrase = Math.sin(t * 1.3) > 0.15 && t > 23.4 ? 1 : 0;
+    const open = 2 + 11 * phrase * Math.max(0, Math.sin(t * 11.5) * 0.7 + Math.sin(t * 7.3) * 0.3);
+    const smile = 6 + 4 * wave;
+    $("mouth-open").setAttribute("d",
+      `M-30 0 C -14 ${-2 - smile * 0.2} 14 ${-2 - smile * 0.2} 30 0 C 18 ${open + 6} -18 ${open + 6} -30 0 Z`);
+    $("teeth").setAttribute("opacity", open > 5 ? 1 : 0);
+    $("lip-upper").setAttribute("d", `M-34 ${-smile * 0.3} C -14 -6 14 -6 34 ${-smile * 0.3}`);
+    $("lip-lower").setAttribute("d", `M-28 1 C -12 ${open + 8} 12 ${open + 8} 28 1`);
+  }
+
+  // A top-level function declaration *is* window.render, so keep the original first.
+  const renderScenes = render;
+  window.render = (t) => { animatePerson(t); renderScenes(t); };
+  window.DURATION = DURATION;
+
+  // Interactive preview: ?t=12.5 freezes, otherwise play in real time.
+  if (!navigator.webdriver) {
+    const frozen = new URLSearchParams(location.search).get("t");
+    if (frozen !== null) {
+      window.render(Number(frozen));
+    } else {
+      const start = performance.now();
+      const tick = () => { window.render(((performance.now() - start) / 1000) % DURATION); requestAnimationFrame(tick); };
+      tick();
+    }
+  }
+</script>
+</body>
+</html>
