@@ -1,0 +1,9 @@
+{
+  "name": "framebird-trailer",
+  "private": true,
+  "description": "Renders the Microsoft Store trailer from trailer.html. Run: npm install && node render.mjs",
+  "type": "module",
+  "devDependencies": {
+    "puppeteer-core": "23.11.1"
+  }
+}

@@ -19,3 +19,6 @@ Thumbs.db
 # iOS local build output and XcodeGen-generated Info.plist
 ios/build/
 ios/Framebird/Resources/Info.plist
+
+# Trailer renderer dependencies
+node_modules/
