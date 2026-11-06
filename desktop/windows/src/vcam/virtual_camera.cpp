@@ -10,12 +10,15 @@
 
 #include <aclapi.h>
 #include <knownfolders.h>
+#include <mfapi.h>
+#include <mferror.h>
 #include <mfvirtualcamera.h>
 #include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wrl/client.h>
 
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -34,6 +37,11 @@ using CreateVirtualCameraFn = HRESULT(STDAPICALLTYPE*)(MFVirtualCameraType, MFVi
                                                        IMFVirtualCamera**);
 
 constexpr DWORD kHelperTimeoutMs = 60'000;
+
+// Windows' camera service can refuse a new device for a while after the media
+// source is registered or replaced, e.g. when Framebird opens right after setup.
+constexpr int kPublishAttempts = 10;
+constexpr std::chrono::seconds kPublishRetryDelay{2};
 
 CreateVirtualCameraFn create_function() {
     static const auto function = [] {
@@ -75,12 +83,17 @@ void remember_registered_name(const std::wstring& name) {
 }
 
 // Removes the system-lifetime device registered under `name`, if there is one.
+// Needs COM and Media Foundation started on the calling thread.
 void remove_device(CreateVirtualCameraFn create, const std::wstring& name) {
     ComPtr<IMFVirtualCamera> camera;
-    if (SUCCEEDED(create(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_System,
-                         MFVirtualCameraAccess_CurrentUser, name.c_str(), kMediaSourceClsidString, nullptr, 0,
-                         &camera))) {
-        camera->Remove();
+    HRESULT hr = create(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_System,
+                        MFVirtualCameraAccess_CurrentUser, name.c_str(), kMediaSourceClsidString, nullptr, 0,
+                        &camera);
+    if (SUCCEEDED(hr)) {
+        hr = camera->Remove();
+    }
+    if (FAILED(hr)) {
+        log_warning("could not remove the virtual camera (hr=0x{:08X})", static_cast<unsigned long>(hr));
     }
 }
 
@@ -267,11 +280,28 @@ void VirtualCamera::run(std::stop_token stop) {
         // System lifetime: the device stays registered when Framebird exits or restarts (apps then
         // get the idle picture), so apps that have it open never lose it. Creating it again with the
         // same name reopens the existing device rather than adding another.
-        HRESULT hr = create(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_System,
-                            MFVirtualCameraAccess_CurrentUser, name.c_str(), kMediaSourceClsidString, nullptr, 0,
-                            &camera);
-        if (SUCCEEDED(hr)) {
-            hr = camera->Start(nullptr);
+        HRESULT hr = E_FAIL;
+        for (int attempt = 0; attempt < kPublishAttempts; ++attempt) {
+            if (attempt > 0) {
+                std::unique_lock lock(mutex_);
+                if (wake_.wait_for(lock, stop, kPublishRetryDelay, [this] { return pending_name_.has_value(); })) {
+                    break; // renamed while waiting: the outer loop publishes the new name
+                }
+                if (stop.stop_requested()) {
+                    break;
+                }
+            }
+            hr = create(MFVirtualCameraType_SoftwareCameraSource, MFVirtualCameraLifetime_System,
+                        MFVirtualCameraAccess_CurrentUser, name.c_str(), kMediaSourceClsidString, nullptr, 0,
+                        &camera);
+            if (SUCCEEDED(hr)) {
+                hr = camera->Start(nullptr);
+            }
+            if (hr != MF_E_INVALIDREQUEST) {
+                break;
+            }
+            log_info("the camera service isn't ready yet (attempt {} of {})", attempt + 1, kPublishAttempts);
+            camera.Reset();
         }
         if (FAILED(hr)) {
             log_warning("could not publish the virtual camera (hr=0x{:08X})", static_cast<unsigned long>(hr));
@@ -352,8 +382,11 @@ int VirtualCamera::run_install() {
 
 int VirtualCamera::run_uninstall(const std::wstring& camera_name) {
     // The device outlives the app (system lifetime), so remove it explicitly: the one we
-    // recorded, and the current name in case the record is missing.
+    // recorded, and the current name in case the record is missing. This helper runs
+    // before the app's normal startup, so it starts COM and Media Foundation itself.
     if (const CreateVirtualCameraFn create = create_function()) {
+        const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        MFStartup(MF_VERSION, MFSTARTUP_LITE);
         const std::wstring recorded = registered_name();
         if (!recorded.empty()) {
             remove_device(create, recorded);
@@ -362,6 +395,10 @@ int VirtualCamera::run_uninstall(const std::wstring& camera_name) {
             remove_device(create, camera_name);
         }
         remember_registered_name({});
+        MFShutdown();
+        if (SUCCEEDED(com)) {
+            CoUninitialize();
+        }
     }
     RegDeleteTreeW(HKEY_LOCAL_MACHINE,
                    (std::wstring(L"Software\\Classes\\CLSID\\") + kMediaSourceClsidString).c_str());
