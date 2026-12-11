@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var showingAbout = false
 
     var body: some View {
         ZStack {
@@ -34,13 +35,25 @@ struct ContentView: View {
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(Theme.textPrimary)
             Spacer()
+            Button {
+                showingAbout = true
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.title3)
+                    .foregroundStyle(Theme.textSecondary)
+            }
+            .accessibilityLabel("About Framebird")
         }
+        .sheet(isPresented: $showingAbout) { AboutView() }
     }
 
     private var footer: some View {
-        Text("Video goes straight to your computer over USB or your local network. Nothing is uploaded.")
-            .font(.footnote)
-            .foregroundStyle(Theme.textSecondary)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Video goes straight to your computer over USB or your local network. Nothing is uploaded.")
+            Text("Version \(AppInfo.version) · build \(AppInfo.build)")
+        }
+        .font(.footnote)
+        .foregroundStyle(Theme.textSecondary)
     }
 }
 
@@ -85,7 +98,8 @@ private struct StatusCard: View {
         case .connected:
             return "Choose Start camera on your computer to begin."
         case let .streaming(_, mode, overUSB):
-            return "\(mode.height)p · \(mode.fps) fps over \(overUSB ? "USB" : "Wi-Fi"). Keep this app open."
+            let shape = mode.isPortrait ? ", portrait" : ""
+            return "\(mode.label) · \(mode.fps) fps\(shape) over \(overUSB ? "USB" : "Wi-Fi"). Keep this app open."
         case let .failed(message):
             return message
         }

@@ -24,11 +24,39 @@ std::string computer_name() {
     return GetComputerNameW(buffer, &size) ? win::to_utf8(buffer) : "Windows PC";
 }
 
+// Delivery below this share of the frame rate, for this many seconds in a row,
+// counts as dropping frames.
+constexpr double kSlowDeliveryRatio = 0.8;
+constexpr int kSlowSecondsToWarn = 5;
+
+// The highest frame rate the virtual camera offers at each height.
+std::vector<ModeLimit> output_limits() {
+    std::vector<ModeLimit> limits;
+    for (const vcam::OutputMode& mode : vcam::kOutputModes) {
+        const auto height = static_cast<uint16_t>(mode.height);
+        const auto fps = static_cast<uint16_t>(mode.fps);
+        const auto it = std::ranges::find(limits, height, &ModeLimit::height);
+        if (it == limits.end()) {
+            limits.push_back({height, fps});
+        } else {
+            it->max_fps = std::max(it->max_fps, fps);
+        }
+    }
+    return limits;
+}
+
 SessionOptions session_options() {
     SessionOptions options;
     options.client_name = computer_name();
     options.client_id = "windows:" + options.client_name;
+    options.output_limits = output_limits();
     return options;
+}
+
+// The setting that puts a control back to normal: automatic where the camera
+// can decide, otherwise its default (no zoom, no exposure offset, light off).
+protocol::ControlValue reset_value(const protocol::ControlRange& range) {
+    return {range.control, range.has_auto(), range.default_value};
 }
 
 // The session worker decodes in real time. Registering it with the multimedia
@@ -72,6 +100,12 @@ Application::Application(LaunchOptions options)
     pipeline_.add_sink(preview_);
     pipeline_.add_sink(camera_sink_);
     view_.camera_name = win::to_utf8(camera_name());
+    view_.output_limits = output_limits();
+
+    // The last choice is remembered on this computer; Auto until the user picks something.
+    view_.video = {static_cast<uint16_t>(settings_.video_height), static_cast<uint16_t>(settings_.video_fps),
+                   settings_.orientation == 1 ? protocol::Orientation::Portrait : protocol::Orientation::Landscape};
+    session_.set_video(view_.video);
 }
 
 Application::~Application() {
@@ -95,6 +129,9 @@ int Application::run(HINSTANCE instance, int show_command) {
 
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if (window_.pre_translate(message)) {
+            continue;
+        }
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
@@ -114,6 +151,8 @@ void Application::on_state_changed(SessionState state, const std::string& detail
             frames_.clear();
             view_.format.reset();
             view_.stats = {};
+            view_.frames_dropping = false;
+            slow_seconds_ = 0;
         }
         refresh();
     });
@@ -123,7 +162,7 @@ void Application::on_device_info(const protocol::HelloAck& info) {
     dispatcher_.post([this, info] {
         view_.device_name = info.device_name;
         view_.cameras = info.cameras;
-        view_.presets = info.presets;
+        view_.device_info = info;
         refresh();
     });
 }
@@ -133,6 +172,15 @@ void Application::on_stream_format(const protocol::StreamFormat& format) {
     pipeline_.on_stream_format(format);
     dispatcher_.post([this, format] {
         view_.format = format;
+        view_.frames_dropping = false; // judge the new mode on its own
+        slow_seconds_ = 0;
+        refresh();
+    });
+}
+
+void Application::on_camera_state(const protocol::CameraState& state) {
+    dispatcher_.post([this, state] {
+        view_.camera_state = state;
         refresh();
     });
 }
@@ -159,6 +207,12 @@ void Application::on_device_status(const protocol::DeviceStatus& status) {
 void Application::on_stats(const SessionStats& stats) {
     dispatcher_.post([this, stats] {
         view_.stats = stats;
+        // Frames arriving well below the stream's rate mean the phone, the link or this
+        // computer can't keep up. Say so rather than letting the chosen quality look fine.
+        const bool slow = view_.session == SessionState::Streaming && view_.format && view_.format->fps > 0 &&
+                          stats.fps < view_.format->fps * kSlowDeliveryRatio;
+        slow_seconds_ = slow ? slow_seconds_ + 1 : 0;
+        view_.frames_dropping = slow_seconds_ >= kSlowSecondsToWarn;
         refresh();
     });
 }
@@ -175,7 +229,9 @@ void Application::toggle_streaming() {
 
 void Application::retry() {
     if (view_.current) {
-        connect_to(*view_.current);
+        // Prefer the listed endpoint: a replugged iPhone has a new USB connection id.
+        const auto listed = std::ranges::find(view_.devices, view_.current->id, &DeviceEndpoint::id);
+        connect_to(listed != view_.devices.end() ? *listed : *view_.current);
     } else {
         auto_connect();
     }
@@ -190,13 +246,81 @@ void Application::select_device(const std::string& id) {
 
 void Application::select_camera(protocol::CameraPosition camera) {
     view_.camera = camera;
+    view_.camera_state.reset(); // the phone reports the new camera's adjustments once it's running
     session_.set_camera(camera);
     refresh();
 }
 
-void Application::select_quality(protocol::QualityPreset quality) {
-    view_.quality = quality;
-    session_.set_quality(quality);
+void Application::select_resolution(uint16_t height) {
+    VideoChoice choice = view_.video;
+    choice.height = height;
+    // Keep the frame rate whenever the new resolution carries it; otherwise say why it changed.
+    const VideoPath path = view_.video_path();
+    const uint16_t effective = height ? height : path.auto_height(choice.fps);
+    if (choice.fps && !path.check(effective, choice.fps).ok()) {
+        view_.notice = std::format("{} isn't available at {}, so frame rate is back on Auto.",
+                                   frame_rate_label(choice.fps), resolution_label(effective));
+        choice.fps = 0;
+    }
+    select_video(choice);
+}
+
+void Application::select_frame_rate(uint16_t fps) {
+    VideoChoice choice = view_.video;
+    choice.fps = fps;
+    select_video(choice);
+}
+
+void Application::select_orientation(protocol::Orientation orientation) {
+    VideoChoice choice = view_.video;
+    choice.orientation = orientation;
+    select_video(choice);
+}
+
+void Application::select_video(const VideoChoice& choice) {
+    if (choice == view_.video) {
+        refresh();
+        return;
+    }
+    view_.video = choice;
+    view_.frames_dropping = false;
+    slow_seconds_ = 0;
+    settings_.video_height = choice.height;
+    settings_.video_fps = choice.fps;
+    settings_.orientation = choice.orientation == protocol::Orientation::Portrait ? 1 : 0;
+    settings_.save();
+    session_.set_video(choice);
+    refresh();
+}
+
+void Application::set_control(const protocol::ControlValue& setting) {
+    session_.set_control(view_.camera, setting);
+    // Show the change right away; the phone confirms it (or corrects it) with its next report.
+    if (!view_.camera_state || view_.camera_state->camera != view_.camera) {
+        view_.camera_state = protocol::CameraState{view_.camera, {}};
+    }
+    auto& controls = view_.camera_state->controls;
+    const auto it = std::ranges::find(controls, setting.control, &protocol::ControlValue::control);
+    if (it == controls.end()) {
+        controls.push_back(setting);
+    } else if (setting.automatic) {
+        it->automatic = true; // keep showing the last value until the camera reports its own
+    } else {
+        *it = setting;
+    }
+    refresh();
+}
+
+void Application::reset_controls() {
+    if (const auto* capabilities = view_.camera_capabilities()) {
+        for (const protocol::ControlRange& range : capabilities->controls) {
+            set_control(reset_value(range));
+        }
+    }
+}
+
+void Application::dismiss_notice() {
+    view_.notice.clear();
     refresh();
 }
 
@@ -292,14 +416,20 @@ void Application::on_devices_changed(std::vector<DeviceEndpoint> devices) {
     view_.devices = std::move(devices);
     view_.usb_available = directory_.usb_available();
 
-    const bool current_listed =
-        view_.current && std::ranges::find(view_.devices, view_.current->id, &DeviceEndpoint::id) != view_.devices.end();
+    const auto listed = view_.current ? std::ranges::find(view_.devices, view_.current->id, &DeviceEndpoint::id)
+                                      : view_.devices.end();
+    const bool current_listed = listed != view_.devices.end();
+    // Same phone, new address: a replugged iPhone keeps its id (serial number) but gets a
+    // new usbmux connection id, and a Wi-Fi phone may come back on another address.
+    const bool moved = current_listed && !(*listed == *view_.current);
 
     if (view_.session == SessionState::Idle) {
         auto_connect();
-    } else if (view_.session == SessionState::Failed && current_listed) {
-        // The phone announced itself again (e.g. the app was reopened): try right away.
-        connect_to(*view_.current);
+    } else if (current_listed && (view_.session == SessionState::Failed ||
+                                  (view_.session == SessionState::Reconnecting && moved))) {
+        // The phone announced itself again (cable plugged back in, app reopened): reconnect
+        // right away with its current endpoint. Retrying the stale one could never succeed.
+        connect_to(*listed);
     }
     refresh();
 }
@@ -314,13 +444,14 @@ void Application::connect_to(const DeviceEndpoint& endpoint) {
     view_.current = endpoint;
     view_.device_name = endpoint.name;
     view_.cameras.clear();
-    view_.presets.clear();
+    view_.device_info = {};
+    view_.camera_state.reset();
     session_.connect(endpoint);
     refresh();
 }
 
 void Application::refresh() {
-    window_.invalidate();
+    window_.view_changed();
 }
 
 } // namespace framebird::app

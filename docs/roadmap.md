@@ -29,7 +29,10 @@
 - [ ] Hardware decode on Windows (D3D11 device manager with the H.264 MFT) and a GPU NV12 preview path
 - [ ] Bandwidth-aware `Auto`: phone-side step down and recovery driven by send back-pressure
 - [ ] Thermal-aware quality on the phone
-- [ ] Secondary panel with the camera adjustments each iPhone supports reliably (exposure, focus lock, zoom)
+- [x] Independent resolution (720p HD, 1080p FHD, 1440p QHD, 4K UHD) and frame-rate (24, 30, 60 fps) selection over USB and Wi-Fi, offered only where the phone and the output sustain it
+- [x] Secondary Camera controls panel: orientation, light, ISO, exposure compensation, white balance, focus and zoom where the camera supports them
+- [ ] Verify 4K and 60 fps formats in Zoom, Teams, Meet (browser), OBS and the Windows Camera app, and manual controls on front and rear cameras across iPhone models
+- [ ] Bandwidth-aware Wi-Fi: measure the link and step down before frames drop, instead of only warning once they do
 - [ ] Long-session soak tests: CPU/GPU, memory, phone temperature, sustained frame delivery
 
 ## Milestone 5: First release

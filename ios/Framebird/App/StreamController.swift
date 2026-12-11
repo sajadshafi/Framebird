@@ -3,7 +3,7 @@ import Foundation
 import UIKit
 
 /// The phone side of a Framebird session: answers the desktop, drives the camera and
-/// encoder, and forwards encoded frames.
+/// encoder, applies camera adjustments, and forwards encoded frames.
 ///
 /// Threading: protocol state is confined to `server.queue`; the encoder is only touched
 /// on `camera.videoQueue`; `onStatus` is delivered on the main queue.
@@ -28,7 +28,10 @@ final class StreamController {
     private var streaming = false
     private var position = CameraPosition.back
     private var quality = QualityPreset.auto
+    private var request: VideoModeRequest? // from SetVideoMode; replaces `quality` once received
+    private var controls: [CameraPosition: [CameraControl: ControlValue]] = [:] // per camera, as the desktop set them
     private var mode = VideoMode.hd720p30
+    private var restartPending = false
     private var formatSent = false
     private var awaitingKeyframe = true
 
@@ -50,18 +53,31 @@ final class StreamController {
 
     // MARK: - Streaming
 
+    private var resolvedMode: VideoMode {
+        if let request {
+            return VideoMode.resolve(request, thermal: monitor.thermal)
+        }
+        return VideoMode.resolve(quality, overUSB: overUSB, thermal: monitor.thermal)
+    }
+
+    private func desiredControls(_ camera: CameraPosition) -> [ControlValue] {
+        Array(controls[camera, default: [:]].values)
+    }
+
     private func startCapture() {
-        mode = VideoMode.resolve(quality, overUSB: overUSB, thermal: monitor.thermal)
+        mode = resolvedMode
         formatSent = false
         awaitingKeyframe = true
 
         let mode = self.mode
+        let position = self.position
         camera.videoQueue.async { [encoder] in try? encoder.configure(mode: mode) }
-        camera.start(camera: position, mode: mode) { [weak self] result in
+        camera.start(camera: position, mode: mode, controls: desiredControls(position)) { [weak self] result in
             guard let self else { return }
             self.queue.async {
                 switch result {
-                case .success:
+                case let .success(state):
+                    self.server.send(.cameraState(camera: position, controls: state))
                     self.publish(.streaming(computer: self.computerName, mode: mode, overUSB: self.overUSB))
                 case let .failure(error):
                     let denied = (error as? CameraError) == .permissionDenied
@@ -71,6 +87,17 @@ final class StreamController {
                                                 : "The camera is in use by another app."))
                 }
             }
+        }
+    }
+
+    /// Changes often arrive together (a camera and its mode), so capture restarts once for all of them.
+    private func scheduleRestart() {
+        guard streaming, !restartPending else { return }
+        restartPending = true
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.restartPending = false
+            if self.streaming { self.startCapture() }
         }
     }
 
@@ -104,7 +131,7 @@ final class StreamController {
     private func deviceConditionsChanged() {
         server.send(monitor.status)
         // Step quality down (or back up) when the thermal state changes the resolved mode.
-        if streaming, VideoMode.resolve(quality, overUSB: overUSB, thermal: monitor.thermal) != mode {
+        if streaming, resolvedMode != mode {
             startCapture()
         }
     }
@@ -114,10 +141,7 @@ final class StreamController {
     }
 
     private static var availableCameras: [CameraPosition] {
-        [CameraPosition.back, .front].filter { position in
-            AVCaptureDevice.default(.builtInWideAngleCamera, for: .video,
-                                    position: position == .front ? .front : .back) != nil
-        }
+        [CameraPosition.back, .front].filter { CameraCapture.device(for: $0) != nil }
     }
 }
 
@@ -142,9 +166,14 @@ extension StreamController: StreamServerDelegate {
                 return
             }
             computerName = clientName
+            request = nil
+            controls = [:]
+            let cameras = Self.availableCameras
             server.send(.helloAck(protocolVersion: UInt16(Wire.version), deviceName: UIDeviceName.current,
-                                  deviceModel: DeviceMonitor.modelIdentifier, cameras: Self.availableCameras,
-                                  presets: QualityPreset.allCases))
+                                  deviceModel: DeviceMonitor.modelIdentifier, cameras: cameras,
+                                  presets: QualityPreset.allCases,
+                                  capabilities: cameras.compactMap { CameraCapture.capabilities(for: $0) },
+                                  appVersion: AppInfo.summary))
             server.send(monitor.status)
             publish(.connected(computer: clientName))
 
@@ -160,11 +189,24 @@ extension StreamController: StreamServerDelegate {
 
         case let .setCamera(camera):
             position = camera
-            if streaming { startCapture() }
+            scheduleRestart()
 
         case let .setQuality(quality):
             self.quality = quality
-            if streaming { startCapture() }
+            scheduleRestart()
+
+        case let .setVideoMode(request):
+            self.request = request
+            if resolvedMode != mode { scheduleRestart() }
+
+        case let .setControl(camera, setting):
+            controls[camera, default: [:]][setting.control] = setting
+            // Adjustments apply live; the stream keeps running.
+            if streaming && camera == position {
+                self.camera.apply(desiredControls(camera)) { [weak self] state in
+                    self?.server.send(.cameraState(camera: camera, controls: state))
+                }
+            }
 
         case .requestKeyframe:
             camera.videoQueue.async { [encoder] in encoder.requestKeyframe() }
@@ -172,7 +214,7 @@ extension StreamController: StreamServerDelegate {
         case let .ping(nonce, sent):
             server.send(.pong(nonce: nonce, sentMicros: sent))
 
-        case .bye, .pong, .helloAck, .streamFormat, .videoFrame, .deviceStatus, .error:
+        case .bye, .pong, .helloAck, .streamFormat, .videoFrame, .deviceStatus, .error, .cameraState:
             break
         }
     }

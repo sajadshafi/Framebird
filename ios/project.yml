@@ -11,6 +11,9 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
+    # CI overrides these per build (see .github/workflows/ios.yml), so every .ipa is identifiable.
+    FRAMEBIRD_COMMIT: local
+    FRAMEBIRD_BRANCH: local
     CURRENT_PROJECT_VERSION: "1"
 
 targets:
@@ -31,6 +34,10 @@ targets:
       path: Framebird/Resources/Info.plist
       properties:
         CFBundleDisplayName: Framebird
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        FramebirdCommit: $(FRAMEBIRD_COMMIT)
+        FramebirdBranch: $(FRAMEBIRD_BRANCH)
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIRequiredDeviceCapabilities: [arm64]

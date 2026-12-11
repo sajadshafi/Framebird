@@ -10,12 +10,13 @@ GitHub Actions builds the iPhone app on every push that touches `ios/` and publi
 
 ## Get the build
 
-From the repository on GitHub: **Actions → iOS build →** the latest green run **→ Artifacts → Framebird-ipa**. Unzip it to get `Framebird.ipa`.
+From the repository on GitHub: **Actions → iOS build →** the latest green run **for the branch you're testing → Artifacts → Framebird-ipa**. Unzip it to get `Framebird.ipa`. Runs from different branches sit in the same list, and an older branch's build lacks newer features, so check the branch name on the run. Its summary shows the build number and commit, e.g. `build 12, commit 1a2b3c4, branch feature/camera-controls`.
 
-Or with the GitHub CLI:
+Or with the GitHub CLI, for a branch:
 
 ```bash
-gh run download --name Framebird-ipa --dir build/ios
+gh run list --workflow ios.yml --branch feature/camera-controls --limit 1
+gh run download <run-id> --name Framebird-ipa --dir build/ios
 ```
 
 ## Install with Sideloadly
@@ -27,6 +28,10 @@ gh run download --name Framebird-ipa --dir build/ios
 5. Approve your developer profile: **Settings → General → VPN & Device Management →** your Apple ID **→ Trust**.
 
 With a free Apple ID, the install expires after **7 days**. Re-run Sideloadly with the same `.ipa` to renew it.
+
+## Check which build is installed
+
+Tap **ⓘ** at the top of the Framebird app on the iPhone. About lists the version, the CI build number, the commit and the branch; the build number also shows at the bottom of the main screen. Once connected, the desktop shows the same under **⋯** and **⋯ → About Framebird**. If the desktop says the iPhone app is an older build, the phone is still running a build from before camera settings: install a newer `.ipa`, open the app again, and reconnect. If Sideloadly changed the bundle ID, an older copy may still be on the phone; delete it so you open the right one.
 
 ## First run
 

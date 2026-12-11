@@ -11,11 +11,14 @@ struct EncodedFrame {
     let pps: Data?
 }
 
-/// Real-time hardware H.264 encoding with VideoToolbox, tuned for low latency.
+/// Real-time hardware H.264 encoding with VideoToolbox, tuned for low latency. Frames larger
+/// than the mode (1440p captured from a 4K format) are scaled down in hardware first.
 final class VideoEncoder {
     var onEncoded: ((EncodedFrame) -> Void)?
 
     private var session: VTCompressionSession?
+    private var scaler: VTPixelTransferSession?
+    private var scaledPool: CVPixelBufferPool?
     private var forceKeyframe = true
     private(set) var mode: VideoMode?
 
@@ -51,12 +54,38 @@ final class VideoEncoder {
         forceKeyframe = true
     }
 
+    /// `pixelBuffer` at the mode's size: as is when it already matches, else scaled into a pooled buffer.
+    private func sized(_ pixelBuffer: CVPixelBuffer, for mode: VideoMode) -> CVPixelBuffer? {
+        if CVPixelBufferGetWidth(pixelBuffer) == Int(mode.width) && CVPixelBufferGetHeight(pixelBuffer) == Int(mode.height) {
+            return pixelBuffer
+        }
+        if scaler == nil {
+            var transfer: VTPixelTransferSession?
+            VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transfer)
+            scaler = transfer
+        }
+        if scaledPool == nil {
+            let attributes: [CFString: Any] = [
+                kCVPixelBufferPixelFormatTypeKey: CVPixelBufferGetPixelFormatType(pixelBuffer),
+                kCVPixelBufferWidthKey: Int(mode.width),
+                kCVPixelBufferHeightKey: Int(mode.height),
+                kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+            ]
+            CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &scaledPool)
+        }
+        guard let scaler, let scaledPool else { return nil }
+        var output: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, scaledPool, &output) == kCVReturnSuccess, let output,
+              VTPixelTransferSessionTransferImage(scaler, from: pixelBuffer, to: output) == noErr else { return nil }
+        return output
+    }
+
     func requestKeyframe() {
         forceKeyframe = true
     }
 
     func encode(_ pixelBuffer: CVPixelBuffer, presentationTime: CMTime) {
-        guard let session else { return }
+        guard let session, let mode, let pixelBuffer = sized(pixelBuffer, for: mode) else { return }
         var frameProperties: CFDictionary?
         if forceKeyframe {
             frameProperties = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
@@ -80,6 +109,7 @@ final class VideoEncoder {
         }
         session = nil
         mode = nil
+        scaledPool = nil // sized for the old mode
     }
 
     // MARK: - Packaging

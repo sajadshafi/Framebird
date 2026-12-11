@@ -8,8 +8,10 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace framebird::sim {
 
@@ -19,7 +21,8 @@ struct PhoneOptions {
 };
 
 // Serves one desktop at a time, exactly like the iPhone app: answers the
-// handshake, streams while asked to, and honours camera/quality/keyframe requests.
+// handshake, streams while asked to, and honours camera, video mode, camera
+// control and keyframe requests.
 class PhoneServer {
 public:
     explicit PhoneServer(PhoneOptions options);
@@ -32,13 +35,18 @@ private:
         bool streaming = false;
         protocol::CameraPosition camera = protocol::CameraPosition::Back;
         protocol::QualityPreset quality = protocol::QualityPreset::Auto;
+        std::optional<protocol::SetVideoMode> mode; // replaces `quality` once the desktop sends one
         uint64_t generation = 0; // bumped whenever the encoder must be rebuilt
+        // Adjustments per camera, as the desktop set them.
+        std::vector<protocol::SetControl> controls;
     };
 
     void serve(net::Socket socket);
     void stream_loop(std::stop_token stop, protocol::MessageChannel& channel);
     void update(const std::function<void(StreamSettings&)>& change);
     StreamSettings settings() const;
+    // The active camera's adjustments, with made-up readings for automatic ones.
+    protocol::CameraState camera_state() const;
 
     PhoneOptions options_;
     net::Listener listener_;

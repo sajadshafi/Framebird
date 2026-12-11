@@ -46,7 +46,7 @@ bool CameraSink::open_section() {
 }
 
 void CameraSink::on_frame(const video::DecodedFrame& frame) {
-    if (frame.width > kMaxWidth || frame.height > kMaxHeight || !open_section()) {
+    if (size_t{frame.width} * frame.height > kMaxPixels || !open_section()) {
         return;
     }
     auto* header = static_cast<SharedHeader*>(view_);

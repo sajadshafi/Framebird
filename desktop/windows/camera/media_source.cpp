@@ -19,7 +19,7 @@ HRESULT MediaSource::RuntimeClassInitialize(IMFAttributes* activate_attributes) 
     ComPtr<IMFSensorProfile> legacy;
     FB_RETURN_IF_FAILED(MFCreateSensorProfileCollection(&profiles));
     FB_RETURN_IF_FAILED(MFCreateSensorProfile(KSCAMERAPROFILE_Legacy, 0, nullptr, &legacy));
-    FB_RETURN_IF_FAILED(legacy->AddProfileFilter(kStreamId, L"((RES==;FRT<=30,1;SUT==))"));
+    FB_RETURN_IF_FAILED(legacy->AddProfileFilter(kStreamId, L"((RES==;FRT<=60,1;SUT==))"));
     FB_RETURN_IF_FAILED(profiles->AddProfile(legacy.Get()));
     FB_RETURN_IF_FAILED(attributes_->SetUnknown(MF_DEVICEMFT_SENSORPROFILE_COLLECTION, profiles.Get()));
 

@@ -38,6 +38,7 @@ private:
     void on_state_changed(SessionState state, const std::string& detail) override;
     void on_device_info(const protocol::HelloAck& info) override;
     void on_stream_format(const protocol::StreamFormat& format) override;
+    void on_camera_state(const protocol::CameraState& state) override;
     void on_video_frame(const protocol::VideoFrame& frame) override;
     void on_device_status(const protocol::DeviceStatus& status) override;
     void on_stats(const SessionStats& stats) override;
@@ -47,7 +48,13 @@ private:
     void retry() override;
     void select_device(const std::string& id) override;
     void select_camera(protocol::CameraPosition camera) override;
-    void select_quality(protocol::QualityPreset quality) override;
+    void select_resolution(uint16_t height) override;
+    void select_frame_rate(uint16_t fps) override;
+    void select_orientation(protocol::Orientation orientation) override;
+    void select_video(const VideoChoice& choice) override;
+    void set_control(const protocol::ControlValue& setting) override;
+    void reset_controls() override;
+    void dismiss_notice() override;
     void set_always_on_top(bool enabled) override;
     void set_preview_visible(bool visible) override;
     void set_up_camera() override;
@@ -71,6 +78,7 @@ private:
     vcam::CameraSink camera_sink_;
     video::VideoPipeline pipeline_;
     std::atomic<uint64_t> last_keyframe_request_us_{0};
+    int slow_seconds_ = 0; // consecutive stats windows well below the stream's frame rate
 
     ui::MainWindow window_;
     DeviceDirectory directory_;

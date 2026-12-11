@@ -22,8 +22,10 @@ enum class CameraStatus {
 // Whether FramebirdCamera.dll is registered with Windows, and current.
 enum class InstallState { Missing, Outdated, Installed, NotBundled };
 
-// Owns the "Framebird Camera" device (MFCreateVirtualCamera). The camera lives
-// as long as Framebird runs and disappears when it exits. Creating and removing
+// Owns the "Framebird Camera" device (MFCreateVirtualCamera). The device is
+// registered for good, like a driver-based camera: it stays when Framebird
+// exits or restarts, so call and streaming apps never lose it, and shows the
+// idle picture until Framebird streams again. Creating, renaming and removing
 // it can block, so it happens on a worker thread.
 class VirtualCamera {
 public:
@@ -36,7 +38,7 @@ public:
     VirtualCamera(const VirtualCamera&) = delete;
     VirtualCamera& operator=(const VirtualCamera&) = delete;
 
-    // Publishes the camera under `name`, replacing an earlier one (that's how a rename works).
+    // Publishes the camera under `name`. A different name than before replaces the device (a rename).
     void publish(std::wstring name);
 
     // Windows 11 (build 22000) and later.
@@ -49,7 +51,7 @@ public:
 
     // Entry points of the elevated helper (`Framebird.exe --install-camera`).
     static int run_install();
-    static int run_uninstall();
+    static int run_uninstall(const std::wstring& camera_name);
 
 private:
     void run(std::stop_token stop);

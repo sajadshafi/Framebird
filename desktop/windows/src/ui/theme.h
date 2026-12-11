@@ -51,7 +51,7 @@ constexpr float kChipPadding = 14.0f;
 
 constexpr int kDefaultWidth = 960;
 constexpr int kDefaultHeight = 620;
-constexpr int kMinWidth = 680;
+constexpr int kMinWidth = 760;
 constexpr int kMinHeight = 460;
 
 // Segoe MDL2 Assets glyphs (present on Windows 10 and 11)
@@ -62,5 +62,6 @@ constexpr wchar_t kIconChevronDown = L'';
 constexpr wchar_t kIconMore = L'';
 constexpr wchar_t kIconPhone = L'';
 constexpr wchar_t kIconWarning = L'';
+constexpr wchar_t kIconControls = L''; // Equalizer: the Camera controls panel
 
 } // namespace framebird::ui::theme

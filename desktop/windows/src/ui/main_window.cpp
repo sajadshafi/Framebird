@@ -18,7 +18,7 @@
 namespace framebird::ui {
 
 using framebird::protocol::CameraPosition;
-using framebird::protocol::QualityPreset;
+using framebird::protocol::Orientation;
 using framebird::vcam::CameraStatus;
 using framebird::win::to_wide;
 
@@ -26,17 +26,26 @@ namespace {
 
 constexpr wchar_t kWindowClass[] = L"FramebirdMainWindow";
 constexpr UINT kFrameReadyMessage = WM_APP + 2;
+constexpr UINT_PTR kNoticeTimer = 1;
+constexpr UINT kNoticeDurationMs = 6000;
 
-// Popup menu command ranges
+// Popup menu command ranges. Resolution and frame-rate commands are 0 for Auto,
+// then 1 + the index in kResolutions / kFrameRates.
 constexpr UINT kDeviceCommandBase = 1000;
 constexpr UINT kCameraCommandBase = 2000;
-constexpr UINT kQualityCommandBase = 3000;
+constexpr UINT kResolutionCommandBase = 3000;
+constexpr UINT kFrameRateCommandBase = 3100;
 constexpr UINT kCommandAlwaysOnTop = 4001;
 constexpr UINT kCommandAbout = 4002;
 constexpr UINT kCommandCameraStatus = 4003;
 constexpr UINT kCommandSetUpCamera = 4004;
 constexpr UINT kCommandRenameCamera = 4005;
 constexpr UINT kCommandCameraDetails = 4006;
+constexpr UINT kCommandCameraControls = 4007;
+constexpr UINT kCommandUseAuto = 4008;
+constexpr UINT kCommandUseLower = 4009;
+constexpr UINT kCommandRestartNote = 4010;
+constexpr UINT kCommandPhoneApp = 4011;
 
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmCaptionColor = 35;
@@ -66,11 +75,71 @@ std::wstring device_label(const app::ViewState& view) {
     return std::format(L"{} · {}", transport, to_wide(view.device_name));
 }
 
-std::wstring quality_chip_label(const app::ViewState& view) {
-    if (view.quality == QualityPreset::Auto && view.format) {
-        return std::format(L"Auto · {}p", view.format->height);
+std::wstring resolution_text(uint16_t height) {
+    return to_wide(resolution_label(height));
+}
+
+std::wstring frame_rate_text(uint16_t fps) {
+    return to_wide(frame_rate_label(fps));
+}
+
+std::wstring mode_text(const protocol::SetVideoMode& mode) {
+    return std::format(L"{} · {}", resolution_text(mode.height), frame_rate_text(mode.fps));
+}
+
+// Chip labels: what was chosen and, when it differs, what is actually used, so a
+// quality that couldn't be delivered never looks like it's active. `compact`
+// drops the Auto prefix when the bar is narrow.
+std::wstring resolution_chip_label(const app::ViewState& view, const ResolvedVideo& resolved, bool compact) {
+    const uint16_t used = resolved.mode.height;
+    if (view.video.height == 0) {
+        return compact ? resolution_text(used) : std::format(L"Auto · {}", resolution_text(used));
     }
-    return to_wide(quality_label(view.quality));
+    return view.video.height == used ? resolution_text(used)
+                                     : std::format(L"{} → {}", resolution_text(view.video.height),
+                                                   resolution_text(used));
+}
+
+std::wstring frame_rate_chip_label(const app::ViewState& view, const ResolvedVideo& resolved, bool compact) {
+    const uint16_t used = resolved.mode.fps;
+    if (view.video.fps == 0) {
+        return compact ? frame_rate_text(used) : std::format(L"Auto · {}", frame_rate_text(used));
+    }
+    return view.video.fps == used ? frame_rate_text(used) : std::format(L"{} → {}", view.video.fps, frame_rate_text(used));
+}
+
+// The stream the phone actually sends, as a landscape-equivalent mode.
+std::optional<protocol::SetVideoMode> streamed_mode(const app::ViewState& view) {
+    if (view.session != SessionState::Streaming || !view.format) {
+        return std::nullopt;
+    }
+    const auto height = std::min(view.format->width, view.format->height);
+    return protocol::SetVideoMode{std::max(view.format->width, view.format->height), height, view.format->fps};
+}
+
+// A problem with the chosen quality worth an explanation, or empty.
+std::wstring quality_warning(const app::ViewState& view, const ResolvedVideo& resolved) {
+    if (!resolved.fallback.empty()) {
+        return std::format(L"{} · using {}", to_wide(resolved.fallback), mode_text(resolved.mode));
+    }
+    if (view.frames_dropping && view.format) {
+        return std::format(L"Frames are dropping · {:.0f} of {} fps arrive", view.stats.fps, view.format->fps);
+    }
+    return {};
+}
+
+// A setting one step lighter than `mode` that the path carries: 30 fps first, then a smaller size.
+std::optional<VideoChoice> lighter_choice(const app::ViewState& view, const VideoPath& path,
+                                          const protocol::SetVideoMode& mode) {
+    if (mode.fps > kAutoFrameRate) {
+        return VideoChoice{mode.height, kAutoFrameRate, view.video.orientation};
+    }
+    for (auto it = kResolutions.rbegin(); it != kResolutions.rend(); ++it) {
+        if (*it < mode.height && path.check(*it, mode.fps).ok()) {
+            return VideoChoice{*it, mode.fps, view.video.orientation};
+        }
+    }
+    return std::nullopt;
 }
 
 // First line of the ⋯ menu: what other apps see.
@@ -98,7 +167,7 @@ bool contains(const D2D1_RECT_F& r, float x, float y) {
 
 MainWindow::MainWindow(app::ViewActions& actions, const app::ViewState& view, video::FrameStore& frames,
                        app::UiDispatcher& dispatcher)
-    : actions_(actions), view_(view), frames_(frames), dispatcher_(dispatcher) {}
+    : actions_(actions), view_(view), frames_(frames), dispatcher_(dispatcher), panel_(actions, view) {}
 
 bool MainWindow::create(HINSTANCE instance, int show_command) {
     WNDCLASSEXW wc{sizeof(wc)};
@@ -134,6 +203,15 @@ void MainWindow::invalidate() {
     if (window_) {
         InvalidateRect(window_, nullptr, FALSE);
     }
+}
+
+void MainWindow::view_changed() {
+    invalidate();
+    panel_.update();
+}
+
+bool MainWindow::pre_translate(MSG& message) {
+    return panel_.visible() && IsDialogMessageW(panel_.hwnd(), &message);
 }
 
 void MainWindow::set_topmost(bool enabled) {
@@ -228,6 +306,15 @@ LRESULT MainWindow::handle_message(UINT message, WPARAM wparam, LPARAM lparam) {
         invalidate();
         return 0;
 
+    case WM_TIMER:
+        if (wparam == kNoticeTimer) {
+            KillTimer(window_, kNoticeTimer);
+            shown_notice_.clear();
+            actions_.dismiss_notice();
+            return 0;
+        }
+        break;
+
     case app::UiDispatcher::kMessage:
         dispatcher_.drain();
         return 0;
@@ -272,6 +359,7 @@ void MainWindow::paint() {
 
     draw_header(header);
     draw_preview(preview);
+    draw_notice(preview);
     draw_bottom_bar(bar);
 
     canvas_.end();
@@ -389,22 +477,65 @@ void MainWindow::draw_preview_overlays(const D2D1_RECT_F& area) {
         canvas_.text(stats, inset(pill, 12, 0), TextStyle::Small, theme::kTextSecondary, Align::Center);
     }
 
-    // Thermal warning, top right
+    // Warnings, top right: heat first, then anything keeping the chosen quality from being delivered.
+    const ResolvedVideo resolved = view_.video_path().resolve(view_.video);
+    float top = area.top + 20;
     if (view_.device_status && view_.device_status->thermal >= protocol::ThermalState::Serious) {
-        const std::wstring warm = L"iPhone is warm · quality reduced";
-        const float w = canvas_.measure(warm, TextStyle::Small) + 44;
-        const D2D1_RECT_F pill{area.right - 22 - w, area.top + 20, area.right - 22, area.top + 50};
-        canvas_.fill_rounded(pill, 15, theme::kOverlay);
-        canvas_.text(std::wstring(1, theme::kIconWarning), {pill.left + 12, pill.top, pill.left + 30, pill.bottom},
-                     TextStyle::Icon, theme::kWarning);
-        canvas_.text(warm, {pill.left + 34, pill.top, pill.right, pill.bottom}, TextStyle::Small,
-                     theme::kTextPrimary);
+        const auto streamed = streamed_mode(view_);
+        const bool reduced = streamed && (streamed->height != resolved.mode.height || streamed->fps != resolved.mode.fps);
+        const std::wstring warm =
+            reduced ? std::format(L"iPhone is warm · running at {}", mode_text(*streamed)) : L"iPhone is warm";
+        top = draw_pill(area, top, theme::kIconWarning, theme::kWarning, warm, Target::None) + 10;
     }
+    if (const std::wstring warning = quality_warning(view_, resolved); !warning.empty()) {
+        draw_pill(area, top, theme::kIconWarning, theme::kWarning, warning + L"  ▾", Target::QualityWarning);
+    }
+}
+
+float MainWindow::draw_pill(const D2D1_RECT_F& area, float top, wchar_t icon, const D2D1_COLOR_F& icon_color,
+                            const std::wstring& text, Target target) {
+    const float w = std::min(canvas_.measure(text, TextStyle::Small) + 44, area.right - area.left - 44);
+    const D2D1_RECT_F pill{area.right - 22 - w, top, area.right - 22, top + 30};
+    canvas_.fill_rounded(pill, 15, target != Target::None && hover_ == target ? theme::kChipHover : theme::kOverlay);
+    canvas_.text(std::wstring(1, icon), {pill.left + 12, pill.top, pill.left + 30, pill.bottom}, TextStyle::Icon,
+                 icon_color);
+    canvas_.text(text, {pill.left + 34, pill.top, pill.right - 10, pill.bottom}, TextStyle::Small,
+                 theme::kTextPrimary);
+    if (target != Target::None) {
+        regions_.push_back({pill, target});
+    }
+    return pill.bottom;
+}
+
+void MainWindow::draw_notice(const D2D1_RECT_F& area) {
+    // Brief explanations of automatic changes, dismissed after a few seconds.
+    if (view_.notice != shown_notice_) {
+        shown_notice_ = view_.notice;
+        if (!shown_notice_.empty()) {
+            SetTimer(window_, kNoticeTimer, kNoticeDurationMs, nullptr);
+        }
+    }
+    if (view_.notice.empty()) {
+        return;
+    }
+    const std::wstring text = to_wide(view_.notice);
+    const float w = std::min(canvas_.measure(text, TextStyle::Small) + 24, area.right - area.left - 44);
+    const D2D1_RECT_F pill{area.left + 22, area.bottom - 20 - 28, area.left + 22 + w, area.bottom - 20};
+    canvas_.fill_rounded(pill, 14, theme::kOverlay);
+    canvas_.text(text, inset(pill, 12, 0), TextStyle::Small, theme::kTextPrimary);
 }
 
 void MainWindow::draw_bottom_bar(const D2D1_RECT_F& bar) {
     canvas_.fill_rounded(bar, theme::kBarRadius, theme::kBar);
     canvas_.stroke_rounded(bar, theme::kBarRadius, theme::kBarStroke);
+
+    std::wstring primary;
+    switch (view_.session) {
+    case SessionState::Ready: primary = L"Start camera"; break;
+    case SessionState::Streaming: primary = L"Stop camera"; break;
+    case SessionState::Failed: primary = L"Try again"; break;
+    default: break;
+    }
 
     float x = bar.left + 11;
     const wchar_t transport_icon =
@@ -413,19 +544,37 @@ void MainWindow::draw_bottom_bar(const D2D1_RECT_F& bar) {
 
     // Controls that can't do anything right now are hidden, not disabled.
     if (view_.connected()) {
-        if (view_.cameras.size() > 1) {
-            x = draw_chip(x + 10, bar, 0, to_wide(protocol::to_string(view_.camera)), true, Target::Camera);
+        const ResolvedVideo resolved = view_.video_path().resolve(view_.video);
+        const std::wstring camera = to_wide(protocol::to_string(view_.camera));
+        const bool show_camera = view_.cameras.size() > 1;
+
+        // Drop the Auto prefixes when the full labels would run into the primary button.
+        const float primary_w = primary.empty() ? 0 : canvas_.measure(primary, TextStyle::BodyStrong) + 52 + 12;
+        const float fixed = (show_camera ? chip_width(0, camera, true) + 10 : 0) + 2 * (theme::kChipHeight + 10) + 20;
+        const float full = chip_width(0, resolution_chip_label(view_, resolved, false), true) +
+                           chip_width(0, frame_rate_chip_label(view_, resolved, false), true) + 20;
+        const bool compact = x + fixed + full + primary_w > bar.right;
+
+        if (show_camera) {
+            x = draw_chip(x + 10, bar, 0, camera, true, Target::Camera);
         }
-        x = draw_chip(x + 10, bar, 0, quality_chip_label(view_), true, Target::Quality);
+        x = draw_chip(x + 10, bar, 0, resolution_chip_label(view_, resolved, compact), true, Target::Resolution);
+        x = draw_chip(x + 10, bar, 0, frame_rate_chip_label(view_, resolved, compact), true, Target::FrameRate);
+        // Always there while connected: with an outdated iPhone app the window says to update it.
+        x = draw_chip(x + 10, bar, theme::kIconControls, L"", false, Target::Controls);
     }
     draw_chip(x + 10, bar, theme::kIconMore, L"", false, Target::More);
 
-    switch (view_.session) {
-    case SessionState::Ready: draw_primary_button(bar, L"Start camera"); break;
-    case SessionState::Streaming: draw_primary_button(bar, L"Stop camera"); break;
-    case SessionState::Failed: draw_primary_button(bar, L"Try again"); break;
-    default: break;
+    if (!primary.empty()) {
+        draw_primary_button(bar, primary);
     }
+}
+
+float MainWindow::chip_width(wchar_t icon, const std::wstring& label, bool dropdown) {
+    const float icon_w = icon ? 22.0f : 0.0f;
+    const float label_w = label.empty() ? 0.0f : canvas_.measure(label, TextStyle::Small);
+    const float chevron_w = dropdown ? 20.0f : 0.0f;
+    return label.empty() && !dropdown ? theme::kChipHeight : 2 * theme::kChipPadding + icon_w + label_w + chevron_w;
 }
 
 float MainWindow::draw_chip(float x, const D2D1_RECT_F& bar, wchar_t icon, const std::wstring& label,
@@ -433,8 +582,7 @@ float MainWindow::draw_chip(float x, const D2D1_RECT_F& bar, wchar_t icon, const
     const float pad = theme::kChipPadding;
     const float icon_w = icon ? 22.0f : 0.0f;
     const float label_w = label.empty() ? 0.0f : canvas_.measure(label, TextStyle::Small);
-    const float chevron_w = dropdown ? 20.0f : 0.0f;
-    const float width = label.empty() && !dropdown ? theme::kChipHeight : pad + icon_w + label_w + chevron_w + pad;
+    const float width = chip_width(icon, label, dropdown);
 
     const float cy = (bar.top + bar.bottom) / 2;
     const D2D1_RECT_F chip{x, cy - theme::kChipHeight / 2, x + width, cy + theme::kChipHeight / 2};
@@ -514,7 +662,16 @@ void MainWindow::activate(Target target) {
         }
         break;
     case Target::Camera: show_camera_menu(); break;
-    case Target::Quality: show_quality_menu(); break;
+    case Target::Resolution: show_resolution_menu(); break;
+    case Target::FrameRate: show_frame_rate_menu(); break;
+    case Target::Controls:
+        if (panel_.visible()) {
+            panel_.hide();
+        } else {
+            panel_.show(window_);
+        }
+        break;
+    case Target::QualityWarning: show_quality_warning_menu(); break;
     case Target::More: show_more_menu(); break;
     case Target::Primary:
         if (view_.session == SessionState::Failed) {
@@ -533,9 +690,16 @@ UINT MainWindow::track_menu(HMENU menu, Target anchor) {
     POINT point{static_cast<LONG>(rect.left * scale), static_cast<LONG>(rect.top * scale)};
     ClientToScreen(window_, &point);
 
-    // Open upwards from the chip, since the bar sits at the bottom of the window.
-    const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_NONOTIFY,
-                                        point.x, point.y - static_cast<LONG>(4 * scale), 0, window_, nullptr);
+    // Open upwards from the chip, since the bar sits at the bottom of the window. The
+    // warning pill sits at the top of the preview, so its menu opens downwards.
+    const bool below = anchor == Target::QualityWarning;
+    if (below) {
+        point = {static_cast<LONG>(rect.left * scale), static_cast<LONG>(rect.bottom * scale)};
+        ClientToScreen(window_, &point);
+    }
+    const UINT command =
+        TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | (below ? TPM_TOPALIGN : TPM_BOTTOMALIGN) | TPM_NONOTIFY,
+                       point.x, point.y + static_cast<LONG>((below ? 4 : -4) * scale), 0, window_, nullptr);
     DestroyMenu(menu);
     hover_ = Target::None;
     invalidate();
@@ -566,30 +730,103 @@ void MainWindow::show_camera_menu() {
                     kCameraCommandBase + static_cast<UINT>(camera), label.c_str());
     }
     const UINT command = track_menu(menu, Target::Camera);
-    if (command >= kCameraCommandBase && command < kQualityCommandBase) {
+    if (command >= kCameraCommandBase && command < kResolutionCommandBase) {
         actions_.select_camera(static_cast<CameraPosition>(command - kCameraCommandBase));
     }
 }
 
-void MainWindow::show_quality_menu() {
-    // Offer what the phone reports; fall back to the standard set for older phones.
-    std::vector<QualityPreset> presets = view_.presets;
-    if (presets.empty()) {
-        presets = {QualityPreset::Auto, QualityPreset::HD720p30, QualityPreset::HD1080p30};
+namespace {
+
+// A grey line telling the user a change restarts the video, while it's running.
+void append_restart_note(HMENU menu, const app::ViewState& view) {
+    if (view.session == SessionState::Streaming) {
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, kCommandRestartNote, L"Changing this restarts the video for a moment");
     }
+}
+
+// "4K  (UHD)" when available, otherwise greyed out with the reason, e.g. "This camera can't capture 4K".
+// `short_label` is the part a reason may already name ("4K"), in which case the reason stands on its own.
+void append_choice(HMENU menu, UINT command, const std::wstring& label, const std::wstring& short_label,
+                   const Availability& availability, bool checked) {
+    const std::wstring reason = to_wide(availability.reason);
+    const std::wstring text = availability.ok()                               ? label
+                              : reason.find(short_label) != std::wstring::npos ? reason
+                                                                               : std::format(L"{}  —  {}", label, reason);
+    AppendMenuW(menu, MF_STRING | (availability.ok() ? 0 : MF_GRAYED) | (checked ? MF_CHECKED : 0), command,
+                text.c_str());
+}
+
+} // namespace
+
+void MainWindow::show_resolution_menu() {
+    const VideoPath path = view_.video_path();
 
     HMENU menu = CreatePopupMenu();
-    for (const QualityPreset preset : presets) {
-        const std::wstring label = to_wide(quality_label(preset));
-        AppendMenuW(menu, MF_STRING | (preset == view_.quality ? MF_CHECKED : 0),
-                    kQualityCommandBase + static_cast<UINT>(preset), label.c_str());
-        if (preset == QualityPreset::Auto) {
-            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        }
+    const std::wstring automatic = std::format(L"Auto ({})", resolution_text(path.auto_height(view_.video.fps)));
+    AppendMenuW(menu, MF_STRING | (view_.video.height == 0 ? MF_CHECKED : 0), kResolutionCommandBase,
+                automatic.c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    for (size_t i = 0; i < kResolutions.size(); ++i) {
+        const uint16_t height = kResolutions[i];
+        const std::wstring label = std::format(L"{}  ({})", resolution_text(height), to_wide(resolution_name(height)));
+        append_choice(menu, kResolutionCommandBase + 1 + static_cast<UINT>(i), label, resolution_text(height),
+                      path.check(height), view_.video.height == height);
     }
-    const UINT command = track_menu(menu, Target::Quality);
-    if (command >= kQualityCommandBase && command < kCommandAlwaysOnTop) {
-        actions_.select_quality(static_cast<QualityPreset>(command - kQualityCommandBase));
+    append_restart_note(menu, view_);
+
+    const UINT command = track_menu(menu, Target::Resolution);
+    if (command >= kResolutionCommandBase && command <= kResolutionCommandBase + kResolutions.size()) {
+        const UINT index = command - kResolutionCommandBase;
+        actions_.select_resolution(index == 0 ? uint16_t{0} : kResolutions[index - 1]);
+    }
+}
+
+void MainWindow::show_frame_rate_menu() {
+    const VideoPath path = view_.video_path();
+    const ResolvedVideo resolved = path.resolve(view_.video);
+    // Frame rates are offered for the chosen resolution. With Auto resolution, a
+    // rate counts as available when Auto can pick a size that carries it.
+    const uint16_t height = view_.video.height && path.check(view_.video.height).ok() ? view_.video.height : 0;
+
+    HMENU menu = CreatePopupMenu();
+    const std::wstring automatic =
+        std::format(L"Auto ({})", frame_rate_text(view_.video.fps == 0 ? resolved.mode.fps : kAutoFrameRate));
+    AppendMenuW(menu, MF_STRING | (view_.video.fps == 0 ? MF_CHECKED : 0), kFrameRateCommandBase, automatic.c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    for (size_t i = 0; i < kFrameRates.size(); ++i) {
+        const uint16_t fps = kFrameRates[i];
+        const Availability availability = path.check(height ? height : path.auto_height(fps), fps);
+        append_choice(menu, kFrameRateCommandBase + 1 + static_cast<UINT>(i), frame_rate_text(fps),
+                      frame_rate_text(fps), availability, view_.video.fps == fps);
+    }
+    append_restart_note(menu, view_);
+
+    const UINT command = track_menu(menu, Target::FrameRate);
+    if (command >= kFrameRateCommandBase && command <= kFrameRateCommandBase + kFrameRates.size()) {
+        const UINT index = command - kFrameRateCommandBase;
+        actions_.select_frame_rate(index == 0 ? uint16_t{0} : kFrameRates[index - 1]);
+    }
+}
+
+void MainWindow::show_quality_warning_menu() {
+    const VideoPath path = view_.video_path();
+    const ResolvedVideo resolved = path.resolve(view_.video);
+    const auto lighter = lighter_choice(view_, path, streamed_mode(view_).value_or(resolved.mode));
+
+    HMENU menu = CreatePopupMenu();
+    const bool automatic = view_.video.height == 0 && view_.video.fps == 0;
+    AppendMenuW(menu, MF_STRING | (automatic ? MF_GRAYED | MF_CHECKED : 0), kCommandUseAuto, L"Use Auto quality");
+    if (lighter) {
+        const std::wstring label = std::format(L"Use {} · {}", resolution_text(lighter->height),
+                                               frame_rate_text(lighter->fps));
+        AppendMenuW(menu, MF_STRING, kCommandUseLower, label.c_str());
+    }
+
+    switch (track_menu(menu, Target::QualityWarning)) {
+    case kCommandUseAuto: actions_.select_video({0, 0, view_.video.orientation}); break;
+    case kCommandUseLower: actions_.select_video(*lighter); break;
+    default: break;
     }
 }
 
@@ -610,12 +847,18 @@ void MainWindow::show_more_menu() {
         AppendMenuW(menu, MF_STRING, kCommandRenameCamera, L"Rename camera…");
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    if (view_.connected()) {
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, kCommandPhoneApp, to_wide(view_.phone_app_summary()).c_str());
+        AppendMenuW(menu, MF_STRING | (panel_.visible() ? MF_CHECKED : 0), kCommandCameraControls,
+                    L"Camera settings…");
+    }
     AppendMenuW(menu, MF_STRING | (view_.always_on_top ? MF_CHECKED : 0), kCommandAlwaysOnTop, L"Always on top");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCommandAbout, L"About Framebird");
 
     switch (track_menu(menu, Target::More)) {
     case kCommandSetUpCamera: actions_.set_up_camera(); break;
+    case kCommandCameraControls: activate(Target::Controls); break;
     case kCommandRenameCamera:
         if (const auto name = ask_camera_name(window_, to_wide(view_.camera_name), vcam::kDefaultCameraName)) {
             actions_.rename_camera(win::to_utf8(*name));
@@ -625,13 +868,17 @@ void MainWindow::show_more_menu() {
         MessageBoxW(window_, to_wide(view_.camera_detail).c_str(), L"Framebird Camera", MB_OK | MB_ICONWARNING);
         break;
     case kCommandAlwaysOnTop: actions_.set_always_on_top(!view_.always_on_top); break;
-    case kCommandAbout:
-        MessageBoxW(window_,
-                    L"Framebird " FRAMEBIRD_VERSION_WSTRING
-                    L"\nYour iPhone camera, ready on your computer.\n\n"
-                    L"Video stays between your iPhone and this computer.\n\nDesigned by BirdsCode.",
-                    L"About Framebird", MB_OK | MB_ICONINFORMATION);
+    case kCommandAbout: {
+        std::wstring text = L"Framebird " FRAMEBIRD_VERSION_WSTRING
+                            L"\nYour iPhone camera, ready on your computer.\n\n"
+                            L"Video stays between your iPhone and this computer.\n\nDesigned by BirdsCode.";
+        if (view_.connected()) {
+            text += std::format(L"\n\nConnected: {}\n{}", to_wide(view_.device_name),
+                                to_wide(view_.phone_app_summary()));
+        }
+        MessageBoxW(window_, text.c_str(), L"About Framebird", MB_OK | MB_ICONINFORMATION);
         break;
+    }
     default: break;
     }
 }

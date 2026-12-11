@@ -47,4 +47,20 @@ void nv12_to_bgra(const DecodedFrame& frame, uint8_t* dst, size_t dst_stride) {
     }
 }
 
+void nv12_to_bgra_half(const DecodedFrame& frame, uint8_t* dst, size_t dst_stride) {
+    const uint32_t width = frame.width / 2;
+    const uint32_t height = frame.height / 2;
+    for (uint32_t row = 0; row < height; ++row) {
+        const uint8_t* y_row = frame.y_plane + size_t{row} * 2 * frame.y_stride;
+        const uint8_t* uv_row = frame.uv_plane + row * frame.uv_stride;
+        uint8_t* out = dst + row * dst_stride;
+
+        for (uint32_t col = 0; col < width; ++col) {
+            const int u = uv_row[col * 2] - 128;
+            const int v = uv_row[col * 2 + 1] - 128;
+            write_pixel(out + col * 4, y_row[col * 2], kRV * v, kGU * u + kGV * v, kBU * u);
+        }
+    }
+}
+
 } // namespace framebird::video
