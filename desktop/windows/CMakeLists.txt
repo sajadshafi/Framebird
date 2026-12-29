@@ -4,12 +4,18 @@ add_executable(Framebird WIN32
     src/main.cpp
     src/app/application.cpp
     src/app/device_directory.cpp
+    src/app/phone_receiver.cpp
     src/app/settings.cpp
+    src/app/trusted_phones.cpp
+    src/platform/local_address.cpp
+    src/platform/mdns_advertiser.cpp
     src/platform/mdns_browser.cpp
+    src/platform/tls_server.cpp
     src/ui/camera_controls_panel.cpp
     src/ui/camera_name_dialog.cpp
     src/ui/canvas.cpp
     src/ui/main_window.cpp
+    src/ui/pairing_dialog.cpp
     src/vcam/camera_sink.cpp
     src/vcam/virtual_camera.cpp
     src/video/color_convert.cpp
@@ -32,6 +38,7 @@ target_link_libraries(Framebird PRIVATE
     d2d1 dwrite dwmapi dnsapi comctl32
     mfplat mfuuid wmcodecdspuuid
     ole32 shell32 advapi32 avrt
+    crypt32 ncrypt secur32 iphlpapi
 )
 
 framebird_configure_target(Framebird)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/trusted_phones.h"
 #include "vcam/virtual_camera.h"
 
 #include <framebird/protocol/messages.hpp>
@@ -38,6 +39,11 @@ struct ViewState {
     std::string notice;            // brief explanation of an automatic change; dismissed after a while
     bool always_on_top = false;
 
+    // Android phones, which connect to this computer.
+    bool accepting_phones = false;
+    std::string receiver_address; // for entering by hand on the phone; may be empty
+    std::vector<TrustedPhone> paired_phones;
+
     // The "Framebird Camera" device other apps select.
     vcam::CameraStatus camera_status = vcam::CameraStatus::NotInstalled;
     std::string camera_name;   // as other apps list it
@@ -56,9 +62,15 @@ struct ViewState {
         return device_info.capabilities_for(camera);
     }
 
-    // Which Framebird app the connected iPhone runs, for menus and About. Builds before
+    // What to call the connected device: "iPhone", or "phone" for one that dialled in.
+    [[nodiscard]] std::string device_noun() const { return current ? current->noun() : "iPhone"; }
+
+    // Which Framebird app the connected phone runs, for menus and About. Builds before
     // camera settings report neither a version nor their cameras.
     [[nodiscard]] std::string phone_app_summary() const {
+        if (current && current->inbound()) {
+            return "Android app " + device_info.app_version;
+        }
         const bool reports_cameras = !device_info.capabilities.empty();
         if (!device_info.app_version.empty()) {
             return "iPhone app " + device_info.app_version + (reports_cameras ? "" : " · no camera settings");
@@ -86,6 +98,8 @@ public:
     virtual void set_always_on_top(bool enabled) = 0;
     virtual void set_preview_visible(bool visible) = 0; // false while minimized
     virtual void set_up_camera() = 0;
+    virtual void set_accept_phones(bool enabled) = 0;
+    virtual void forget_phone(const pairing::Fingerprint& phone) = 0;
     virtual void rename_camera(const std::string& name) = 0; // empty: back to the default name
 };
 

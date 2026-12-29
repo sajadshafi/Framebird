@@ -12,6 +12,7 @@ constexpr wchar_t kCameraSetupDeclined[] = L"CameraSetupDeclined";
 constexpr wchar_t kVideoHeight[] = L"VideoHeight";
 constexpr wchar_t kVideoFps[] = L"VideoFps";
 constexpr wchar_t kOrientation[] = L"Orientation";
+constexpr wchar_t kAcceptPhones[] = L"AcceptPhones";
 
 uint32_t load_dword(const wchar_t* name, uint32_t fallback) {
     DWORD value = 0;
@@ -41,6 +42,7 @@ Settings Settings::load() {
     settings.video_height = load_dword(kVideoHeight, 0);
     settings.video_fps = load_dword(kVideoFps, 0);
     settings.orientation = load_dword(kOrientation, 0);
+    settings.accept_phones = load_dword(kAcceptPhones, 0) != 0;
     return settings;
 }
 
@@ -55,6 +57,7 @@ void Settings::save() const {
     save_dword(key, kVideoHeight, video_height);
     save_dword(key, kVideoFps, video_fps);
     save_dword(key, kOrientation, orientation);
+    save_dword(key, kAcceptPhones, accept_phones ? 1 : 0);
     RegCloseKey(key);
 }
 

@@ -1,9 +1,10 @@
 #pragma once
 
-#include "framebird/net/socket.hpp"
+#include "framebird/net/stream.hpp"
 #include "framebird/protocol/messages.hpp"
 
 #include <chrono>
+#include <memory>
 #include <mutex>
 #include <optional>
 
@@ -16,6 +17,7 @@ namespace framebird::protocol {
 class MessageChannel {
 public:
     explicit MessageChannel(net::Socket socket);
+    explicit MessageChannel(std::unique_ptr<net::Stream> stream);
 
     void send(const Message& message);
 
@@ -24,12 +26,20 @@ public:
     // Throws net::NetError on disconnect and DecodeError on malformed data.
     std::optional<Message> receive(std::chrono::milliseconds idle_timeout);
 
+    // Refuses larger packets, below the protocol's limit. Reader thread only.
+    void set_max_payload(uint32_t bytes) { max_payload_ = bytes; }
+
     // Unblocks a pending receive from another thread.
-    void shutdown() { socket_.shutdown(); }
+    void shutdown() { stream_->shutdown(); }
+
+    // Hands the stream on, e.g. from the attach handshake to a session. The channel
+    // reads whole messages only, so nothing is lost. The channel is unusable afterwards.
+    std::unique_ptr<net::Stream> release() { return std::move(stream_); }
 
 private:
-    net::Socket socket_;
+    std::unique_ptr<net::Stream> stream_;
     std::mutex send_mutex_;
+    uint32_t max_payload_ = kMaxPayloadSize;
 };
 
 } // namespace framebird::protocol

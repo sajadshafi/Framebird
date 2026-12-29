@@ -1,6 +1,8 @@
 # Architecture
 
-Framebird is two cooperating apps: an **iPhone app** that owns the camera and encoder, and a **desktop app** that receives, decodes, previews and republishes the video. They share one small binary protocol ([protocol.md](protocol.md)) carried over a single TCP stream, whether the link is USB or Wi-Fi.
+Framebird is a **phone app** (iPhone or Android) that owns the camera and encoder, and a **desktop app** that receives, decodes, previews and republishes the video. They share one small binary protocol ([protocol.md](protocol.md)) carried over a single TCP stream, whether the link is USB or Wi-Fi.
+
+The diagram shows the iPhone. An Android phone replaces the left side and dials in instead: see [Android](#android-app-android).
 
 ```
  iPhone (Swift)                                     Desktop (C++)
@@ -27,7 +29,9 @@ Framebird is two cooperating apps: an **iPhone app** that owns the camera and en
 
 These follow directly from the product principles.
 
-- **The phone is the server.** It listens on TCP port `47390` and advertises `_framebird._tcp` over Bonjour. USB uses the same listener: the desktop asks Apple's `usbmuxd` to tunnel a TCP connection to that port on the device. One code path covers both transports.
+- **The iPhone is the server.** It listens on TCP port `47390` and advertises `_framebird._tcp` over Bonjour. USB uses the same listener: the desktop asks Apple's `usbmuxd` to tunnel a TCP connection to that port on the device. One code path covers both transports.
+- **Android phones dial in.** The desktop optionally listens on `47391` and advertises `_framebird-rx._tcp`. A `Receiver` authenticates and pairs phones, then hands the open connection to the same `Session` the iPhone uses. Only the first seconds of a connection differ.
+- **An Android camera starts only with its user's agreement.** The desktop can ask; the phone decides.
 - **Encode once, on the phone.** The phone sends H.264 encoded by VideoToolbox in hardware. The desktop never re-encodes. It decodes once and fans the decoded frame out to every sink.
 - **One connection, one stream.** A session carries control messages and video on the same socket. TCP gives ordering and back-pressure; the phone drops frames rather than queueing when the socket is slow.
 - **The core knows nothing about UI or OS media APIs.** `core/` depends only on the C++ standard library and sockets, so the Windows and macOS apps share it unchanged. Decoding, rendering, discovery and virtual cameras live in each platform app behind small interfaces.
@@ -47,6 +51,8 @@ These follow directly from the product principles.
 | `protocol/packet`, `protocol/messages` | Framing and typed messages, `std::variant` based |
 | `protocol/channel` | Thread-safe send and single-reader receive of whole messages over a socket |
 | `session/session` | Desktop connection lifecycle: handshake, heartbeat, reconnect with backoff, commands |
+| `session/receiver`, `session/pairing` | Phones that dial in: accept, authenticate through a platform `ReceiverDelegate`, pair, and hand the link to a `Session` |
+| `util/crypto` | SHA-256 and random bytes from the operating system |
 | `session/quality` | `VideoPath`: which resolution and frame-rate combinations the phone, the connection and the desktop output all sustain, how `Auto` resolves, and why a combination is unavailable. Presets for older phones |
 | `video/avc` | AVCC ↔ Annex-B conversion and parameter-set extraction |
 
@@ -61,10 +67,10 @@ These follow directly from the product principles.
 
 | Folder | Contents |
 | --- | --- |
-| `app/` | `Application` (composition root), `DeviceDirectory`, `UiDispatcher` |
+| `app/` | `Application` (composition root), `DeviceDirectory`, `PhoneReceiver` and `TrustedPhones` (Android), `UiDispatcher` |
 | `ui/` | `MainWindow`, Direct2D/DirectWrite drawing, theme tokens and layout |
 | `video/` | `H264Decoder` (Media Foundation MFT), `FrameConverter` (NV12 → BGRA), `VideoPipeline`, `FrameStore` |
-| `platform/` | `MdnsBrowser` (Win10+ `DnsServiceBrowse`), COM and HRESULT helpers |
+| `platform/` | `MdnsBrowser` (Win10+ `DnsServiceBrowse`), `MdnsAdvertiser`, `TlsServer` (Schannel, key in CNG), COM and HRESULT helpers |
 
 The window follows the interface direction: one compact window with a large preview, a status indicator, a connection chip, a camera selector, separate resolution and frame-rate selectors and one Start/Stop action. Selectors use native popup menus, so they're light and accessible. Controls that don't apply in the current state are hidden.
 
@@ -85,6 +91,24 @@ When delivery stays below 80 % of the stream's frame rate for five seconds, or a
 | `UI/` | SwiftUI screens: status, local preview, permissions guidance |
 
 The phone keeps the screen awake while streaming and steps an Auto quality down when the thermal state reaches `serious` (any quality at `critical`).
+
+## Android app (`android/`)
+
+Two Gradle modules. `:core` is plain Kotlin and holds everything that can be tested without a phone; `:app` is what needs Android.
+
+| Package | Contents |
+| --- | --- |
+| `core/protocol`, `core/pairing` | Kotlin mirror of the wire protocol and the pairing code |
+| `core/transport` | `TlsConnector` (dials, pins the certificate), `StreamLink` (one writer thread, control before video, at most 4 queued frames) |
+| `core/session` | `SenderSession`: connect, pair, the user's agreement, reconnect, commands |
+| `core/video` | AVC parsing, quality policy, orientation and camera-control arithmetic |
+| `app/camera` | CameraX with Camera2 interop: what each camera offers, and applying adjustments |
+| `app/video` | OpenGL renderer (one camera texture to preview and encoder), `AvcEncoder` (MediaCodec) |
+| `app/net` | NSD discovery and the phone's key |
+| `app/app` | `AppController` (composition root), settings, device status, foreground service |
+| `app/ui` | Compose screens |
+
+Threads: UI, one OpenGL thread for camera frames, one encoder thread, and a reader and a writer per connection. Nothing waits for the network: when two frames are queued, or the desktop's answer to a ping is over 400 ms late, the renderer stops giving pictures to the encoder until it has caught up. Building, testing and known limits: [android.md](android.md).
 
 ## Virtual camera
 
@@ -114,4 +138,4 @@ A CoreMedia I/O Camera Extension embedded in the app, fed through its sink strea
 
 ## Privacy
 
-Video only travels over the link the user chose: the USB cable or the local network. Nothing is sent to a server, and no account is required. The desktop app shows exactly which device it is connected to and has a one-click stop.
+Video only travels over the link the user chose: the USB cable or the local network. Nothing is sent to a server, and no account is required. Android connections are encrypted and paired; the iPhone's Wi-Fi link is neither yet (see [protocol.md](protocol.md#what-this-protects-and-what-it-doesnt)). The desktop app shows exactly which device it is connected to and has a one-click stop.

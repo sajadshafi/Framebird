@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/device_directory.h"
+#include "app/phone_receiver.h"
 #include "app/settings.h"
 #include "app/ui_dispatcher.h"
 #include "app/view_state.h"
@@ -14,6 +15,7 @@
 #include <framebird/session/session.hpp>
 
 #include <atomic>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -42,6 +44,8 @@ private:
     void on_video_frame(const protocol::VideoFrame& frame) override;
     void on_device_status(const protocol::DeviceStatus& status) override;
     void on_stats(const SessionStats& stats) override;
+    void on_remote_error(const protocol::Error& error) override;
+    void on_phone_request(const protocol::PhoneRequest& request) override;
 
     // ViewActions (UI thread)
     void toggle_streaming() override;
@@ -59,8 +63,14 @@ private:
     void set_preview_visible(bool visible) override;
     void set_up_camera() override;
     void rename_camera(const std::string& name) override;
+    void set_accept_phones(bool enabled) override;
+    void forget_phone(const pairing::Fingerprint& phone) override;
 
     void on_devices_changed(std::vector<DeviceEndpoint> devices);
+    void on_phone_attached(const DeviceEndpoint& endpoint);
+    void publish_devices();
+    void drop_attached_phone();
+    void update_receiver_view();
     void connect_to(const DeviceEndpoint& endpoint);
     void auto_connect();
     void refresh();
@@ -82,6 +92,12 @@ private:
 
     ui::MainWindow window_;
     DeviceDirectory directory_;
+    std::vector<DeviceEndpoint> discovered_;         // iPhones, from the directory
+    std::optional<DeviceEndpoint> attached_;         // the Android phone connected to this computer, if any
+    std::mutex session_info_mutex_;                  // guards the two below, read by receiver threads
+    SessionState session_state_ = SessionState::Idle;
+    std::string session_endpoint_;
+    PhoneReceiver receiver_;
     vcam::VirtualCamera virtual_camera_;
     Session session_; // last: stopped first on destruction, before what it calls into
 };

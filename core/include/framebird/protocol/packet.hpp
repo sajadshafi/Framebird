@@ -17,6 +17,11 @@ inline constexpr size_t kHeaderSize = 12;
 inline constexpr uint32_t kMaxPayloadSize = 8u * 1024u * 1024u;
 inline constexpr std::string_view kBonjourServiceType = "_framebird._tcp";
 
+// A desktop that phones can dial into (Android). It needs a service type of its
+// own: older desktops browse the one above and would take a receiver for a phone.
+inline constexpr uint16_t kReceiverPort = 47391;
+inline constexpr std::string_view kReceiverServiceType = "_framebird-rx._tcp";
+
 enum class MessageType : uint8_t {
     Hello = 1,
     HelloAck = 2,
@@ -35,6 +40,11 @@ enum class MessageType : uint8_t {
     SetVideoMode = 15,
     SetControl = 16,
     CameraState = 17,
+    Attach = 18,
+    AttachReply = 19,
+    PairReveal = 20,
+    PairConfirm = 21,
+    PhoneRequest = 22,
 };
 
 struct PacketHeader {

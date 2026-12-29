@@ -13,6 +13,7 @@ struct Settings {
     uint32_t video_height = 0;
     uint32_t video_fps = 0;
     uint32_t orientation = 0;
+    bool accept_phones = false; // let Android phones connect to this computer
 
     static Settings load();
     void save() const;

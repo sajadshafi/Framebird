@@ -340,17 +340,17 @@ void CameraControlsPanel::build() {
         // The phone runs a Framebird from before camera settings existed: say exactly which
         // and what to do, instead of showing nothing.
         const std::string& version = view_.device_info.app_version;
+        const std::wstring noun = win::to_wide(view_.device_noun());
         const std::wstring found =
             version.empty()
-                ? std::wstring(L"The Framebird app on this iPhone is an older build: it reports neither its "
-                               L"version nor its cameras, so camera settings, 1440p and 4K aren't available.")
-                : std::format(L"Framebird {} on this iPhone didn't report its cameras, so camera settings, "
+                ? std::format(L"The Framebird app on this {} is an older build: it reports neither its version "
+                              L"nor its cameras, so camera settings, 1440p and 4K aren't available.",
+                              noun)
+                : std::format(L"Framebird {} on this {} didn't report its cameras, so camera settings, "
                               L"1440p and 4K aren't available.",
-                              win::to_wide(version));
-        const std::wstring text =
-            found + L"\n\nInstall the newest Framebird build on the iPhone, open it, then reconnect. The "
-                    L"iPhone app shows its version and build under About (the ⓘ button); any build that shows "
-                    L"one supports camera settings.";
+                              win::to_wide(version), noun);
+        const std::wstring text = std::format(
+            L"{}\n\nInstall the newest Framebird build on the {}, open it, then reconnect.", found, noun);
         add(WC_STATICW, text.c_str(), SS_LEFT, kMargin, y, kClientWidth - 2 * kMargin, 120);
         y += 128;
         add(WC_BUTTONW, L"OK", BS_DEFPUSHBUTTON | WS_TABSTOP, kClientWidth - kMargin - 76, y, 76, kToolHeight, IDOK);

@@ -5,13 +5,18 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
-namespace framebird::sim {
+namespace framebird::win {
 
-// Publishes a DNS-SD service on the local network, as the iPhone does with Bonjour.
+// Publishes a DNS-SD service on the local network for as long as it lives.
 class MdnsAdvertiser {
 public:
-    MdnsAdvertiser(const std::wstring& instance_name, const std::wstring& service_type, uint16_t port);
+    using TxtRecords = std::vector<std::pair<std::wstring, std::wstring>>;
+
+    MdnsAdvertiser(const std::wstring& instance_name, const std::wstring& service_type, uint16_t port,
+                   const TxtRecords& txt = {});
     ~MdnsAdvertiser();
 
     MdnsAdvertiser(const MdnsAdvertiser&) = delete;
@@ -25,4 +30,4 @@ private:
     bool registered_ = false;
 };
 
-} // namespace framebird::sim
+} // namespace framebird::win

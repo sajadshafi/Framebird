@@ -18,6 +18,16 @@
 - [ ] macOS: Camera Extension (CoreMedia I/O), fed through its sink stream
 - [ ] Verify "Framebird Camera" in Zoom, Teams, Meet (browser), OBS and the Windows Camera app
 
+## Android sender
+
+- [x] Receiver connections: desktop listens, mutual TLS, pairing with a compared code, compatible with iPhones
+- [x] Android app: discovery, pairing, preview, H.264 streaming, controls, reconnect, foreground service, diagnostics
+- [ ] Device matrix: one Pixel and two other brands, Android 10 to current (see [android.md](android.md))
+- [ ] Signing key, Play listing and Data safety form
+- [ ] Receiver in the macOS app
+- [ ] 60 fps, 1440p and 4K, each after sustained tests on real phones
+- [ ] White balance and separate lenses
+
 ## Milestone 3: macOS desktop app
 
 - [ ] SwiftUI shell over `core` using Swift/C++ interop
@@ -38,7 +48,7 @@
 ## Milestone 5: First release
 
 - [ ] Guided first-run setup on both sides, including the USB driver check on Windows (Apple Devices / Apple Mobile Device Support)
-- [ ] Wi-Fi pairing confirmation, so a phone only streams to a desktop the user approved
+- [ ] iPhone: use receiver connections on Wi-Fi, so its link is paired and encrypted like Android's
 - [ ] Signed installers (MSIX for Windows, notarized DMG for macOS) and the App Store build
 - [ ] Crash reporting that is opt-in and local-first
 
@@ -49,5 +59,5 @@ These are carried over from the product brief and tracked here until resolved.
 - Minimum iPhone and iOS versions. Current assumption: iOS 16+, because `Network.framework` and VideoToolbox low-latency encoding are mature there.
 - The cleanest supported virtual-camera implementation on current Windows and macOS (Milestone 2 prototypes decide this).
 - Which presets stay stable over long sessions on USB and Wi-Fi.
-- Pairing model for Wi-Fi. Discovery is fully local today; pairing adds a confirmation step.
+- When the iPhone app adopts pairing for Wi-Fi. The protocol and the desktop side exist.
 - Distribution and support model for a free app.

@@ -46,6 +46,9 @@ constexpr UINT kCommandUseAuto = 4008;
 constexpr UINT kCommandUseLower = 4009;
 constexpr UINT kCommandRestartNote = 4010;
 constexpr UINT kCommandPhoneApp = 4011;
+constexpr UINT kCommandAcceptPhones = 4012;
+constexpr UINT kCommandReceiverAddress = 4013;
+constexpr UINT kForgetPhoneCommandBase = 5000;
 
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmCaptionColor = 35;
@@ -69,7 +72,9 @@ Status status_of(const app::ViewState& view) {
 
 std::wstring device_label(const app::ViewState& view) {
     if (!view.current) {
-        return view.devices.empty() ? L"No iPhone found" : L"Choose an iPhone";
+        const std::wstring noun = view.accepting_phones ? L"phone" : L"iPhone";
+        return view.devices.empty() ? std::format(L"No {} found", noun)
+                                    : view.accepting_phones ? L"Choose a phone" : L"Choose an iPhone";
     }
     const std::wstring transport = view.current->transport == Transport::Usb ? L"USB" : L"Wi-Fi";
     return std::format(L"{} · {}", transport, to_wide(view.device_name));
@@ -153,6 +158,18 @@ std::wstring camera_status_label(const app::ViewState& view) {
     case CameraStatus::Failed: return std::format(L"“{}” isn't available", name);
     }
     return {};
+}
+
+// Names come from other devices: "&" would turn into a menu shortcut.
+std::wstring menu_text(const std::string& name) {
+    std::wstring out;
+    for (const wchar_t c : to_wide(name)) {
+        out += c;
+        if (c == L'&') {
+            out += c;
+        }
+    }
+    return out;
 }
 
 D2D1_RECT_F inset(const D2D1_RECT_F& r, float dx, float dy) {
@@ -397,7 +414,8 @@ void MainWindow::draw_preview(const D2D1_RECT_F& area) {
 }
 
 void MainWindow::draw_preview_message(const D2D1_RECT_F& area) {
-    const std::wstring name = to_wide(view_.device_name.empty() ? "your iPhone" : view_.device_name);
+    const std::wstring noun = to_wide(view_.device_noun());
+    const std::wstring name = view_.device_name.empty() ? L"your " + noun : to_wide(view_.device_name);
     std::wstring headline;
     std::wstring body;
     wchar_t icon = theme::kIconPhone;
@@ -410,10 +428,17 @@ void MainWindow::draw_preview_message(const D2D1_RECT_F& area) {
         if (!view_.usb_available) {
             body += L"\n\nUSB connections need the Apple Devices app from the Microsoft Store.";
         }
+        if (view_.accepting_phones) {
+            headline = L"Looking for your phone";
+            body += std::format(L"\n\nAndroid: open Framebird on the phone and choose this computer{}.",
+                                view_.receiver_address.empty()
+                                    ? std::wstring()
+                                    : std::format(L", or enter {}", to_wide(view_.receiver_address)));
+        }
         break;
     case SessionState::Connecting:
         headline = std::format(L"Connecting to {}", name);
-        body = L"Keep Framebird open on your iPhone.";
+        body = std::format(L"Keep Framebird open on your {}.", noun);
         icon_color = theme::kWarning;
         break;
     case SessionState::Ready:
@@ -429,6 +454,9 @@ void MainWindow::draw_preview_message(const D2D1_RECT_F& area) {
     case SessionState::Streaming:
         headline = L"Starting camera…";
         body = L"The first picture usually arrives within a second.";
+        if (view_.current && view_.current->inbound()) {
+            body += L" If the phone asks, allow its camera there.";
+        }
         icon = theme::kIconCamera;
         icon_color = theme::kReady;
         break;
@@ -481,10 +509,12 @@ void MainWindow::draw_preview_overlays(const D2D1_RECT_F& area) {
     const ResolvedVideo resolved = view_.video_path().resolve(view_.video);
     float top = area.top + 20;
     if (view_.device_status && view_.device_status->thermal >= protocol::ThermalState::Serious) {
+        const std::wstring noun = view_.device_noun() == "iPhone" ? L"iPhone" : L"Phone";
         const auto streamed = streamed_mode(view_);
         const bool reduced = streamed && (streamed->height != resolved.mode.height || streamed->fps != resolved.mode.fps);
         const std::wstring warm =
-            reduced ? std::format(L"iPhone is warm · running at {}", mode_text(*streamed)) : L"iPhone is warm";
+            reduced ? std::format(L"{} is warm · running at {}", noun, mode_text(*streamed))
+                    : std::format(L"{} is warm", noun);
         top = draw_pill(area, top, theme::kIconWarning, theme::kWarning, warm, Target::None) + 10;
     }
     if (const std::wstring warning = quality_warning(view_, resolved); !warning.empty()) {
@@ -711,7 +741,7 @@ void MainWindow::show_device_menu() {
     for (size_t i = 0; i < view_.devices.size(); ++i) {
         const auto& device = view_.devices[i];
         const bool current = view_.current && view_.current->id == device.id;
-        const std::wstring label = std::format(L"{}  ({})", to_wide(device.name),
+        const std::wstring label = std::format(L"{}  ({})", menu_text(device.name),
                                                device.transport == Transport::Usb ? L"USB" : L"Wi-Fi");
         AppendMenuW(menu, MF_STRING | (current ? MF_CHECKED : 0), kDeviceCommandBase + static_cast<UINT>(i),
                     label.c_str());
@@ -852,11 +882,33 @@ void MainWindow::show_more_menu() {
         AppendMenuW(menu, MF_STRING | (panel_.visible() ? MF_CHECKED : 0), kCommandCameraControls,
                     L"Camera settings…");
     }
+    HMENU phones = CreatePopupMenu(); // destroyed together with the menu it's added to
+    AppendMenuW(phones, MF_STRING | (view_.accepting_phones ? MF_CHECKED : 0), kCommandAcceptPhones,
+                L"Let Android phones connect over Wi-Fi");
+    if (!view_.receiver_address.empty()) {
+        AppendMenuW(phones, MF_STRING | MF_GRAYED, kCommandReceiverAddress,
+                    std::format(L"This computer: {}", to_wide(view_.receiver_address)).c_str());
+    }
+    if (!view_.paired_phones.empty()) {
+        AppendMenuW(phones, MF_SEPARATOR, 0, nullptr);
+        for (size_t i = 0; i < view_.paired_phones.size(); ++i) {
+            AppendMenuW(phones, MF_STRING, kForgetPhoneCommandBase + static_cast<UINT>(i),
+                        std::format(L"Forget {}", menu_text(view_.paired_phones[i].name)).c_str());
+        }
+    }
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(phones), L"Android phones");
     AppendMenuW(menu, MF_STRING | (view_.always_on_top ? MF_CHECKED : 0), kCommandAlwaysOnTop, L"Always on top");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kCommandAbout, L"About Framebird");
 
-    switch (track_menu(menu, Target::More)) {
+    const auto paired = view_.paired_phones; // the list may change while the menu is open
+    const UINT command = track_menu(menu, Target::More);
+    if (command >= kForgetPhoneCommandBase && command < kForgetPhoneCommandBase + paired.size()) {
+        actions_.forget_phone(paired[command - kForgetPhoneCommandBase].fingerprint);
+        return;
+    }
+    switch (command) {
+    case kCommandAcceptPhones: actions_.set_accept_phones(!view_.accepting_phones); break;
     case kCommandSetUpCamera: actions_.set_up_camera(); break;
     case kCommandCameraControls: activate(Target::Controls); break;
     case kCommandRenameCamera:
@@ -870,8 +922,8 @@ void MainWindow::show_more_menu() {
     case kCommandAlwaysOnTop: actions_.set_always_on_top(!view_.always_on_top); break;
     case kCommandAbout: {
         std::wstring text = L"Framebird " FRAMEBIRD_VERSION_WSTRING
-                            L"\nYour iPhone camera, ready on your computer.\n\n"
-                            L"Video stays between your iPhone and this computer.\n\nDesigned by BirdsCode.";
+                            L"\nYour phone's camera, ready on your computer.\n\n"
+                            L"Video stays between your phone and this computer.\n\nDesigned by BirdsCode.";
         if (view_.connected()) {
             text += std::format(L"\n\nConnected: {}\n{}", to_wide(view_.device_name),
                                 to_wide(view_.phone_app_summary()));

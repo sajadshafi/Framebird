@@ -1,4 +1,4 @@
-#include "mdns_advertiser.h"
+#include "platform/mdns_advertiser.h"
 
 #include "platform/strings.h"
 
@@ -6,12 +6,12 @@
 
 #include <format>
 
-namespace framebird::sim {
+namespace framebird::win {
 namespace {
 
 VOID WINAPI on_registered(DWORD status, PVOID, PDNS_SERVICE_INSTANCE instance) {
     if (status == ERROR_SUCCESS) {
-        log_info("mDNS: advertising {}", instance ? win::to_utf8(instance->pszInstanceName) : "service");
+        log_info("mDNS: advertising {}", instance ? to_utf8(instance->pszInstanceName) : "service");
     } else {
         log_warning("mDNS: registration failed (status {})", status);
     }
@@ -29,12 +29,19 @@ std::wstring local_host_name() {
 
 } // namespace
 
-MdnsAdvertiser::MdnsAdvertiser(const std::wstring& instance_name, const std::wstring& service_type, uint16_t port) {
+MdnsAdvertiser::MdnsAdvertiser(const std::wstring& instance_name, const std::wstring& service_type, uint16_t port,
+                               const TxtRecords& txt) {
     const std::wstring full_name = std::format(L"{}.{}.local", instance_name, service_type);
     const std::wstring host = local_host_name();
 
-    instance_ = DnsServiceConstructInstance(full_name.c_str(), host.c_str(), nullptr, nullptr, port, 0, 0, 0,
-                                            nullptr, nullptr);
+    std::vector<PCWSTR> keys;
+    std::vector<PCWSTR> values;
+    for (const auto& [key, value] : txt) {
+        keys.push_back(key.c_str());
+        values.push_back(value.c_str());
+    }
+    instance_ = DnsServiceConstructInstance(full_name.c_str(), host.c_str(), nullptr, nullptr, port, 0, 0,
+                                            static_cast<DWORD>(keys.size()), keys.data(), values.data());
     if (!instance_) {
         log_warning("mDNS: could not build the service record");
         return;
@@ -55,4 +62,4 @@ MdnsAdvertiser::~MdnsAdvertiser() {
     }
 }
 
-} // namespace framebird::sim
+} // namespace framebird::win

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 
 namespace framebird {
 
@@ -42,10 +43,12 @@ bool is_permanent(ErrorCode code) {
 
 Connector default_connector() {
     return [](const DeviceEndpoint& endpoint, std::chrono::milliseconds timeout) {
-        if (endpoint.transport == Transport::Usb) {
-            return usbmux::connect(endpoint.usb_device_id, kDefaultPort);
+        if (endpoint.inbound()) {
+            throw net::NetError("this phone has to connect to the computer");
         }
-        return net::Socket::connect_tcp(endpoint.host, endpoint.port, timeout);
+        return std::make_unique<net::SocketStream>(
+            endpoint.transport == Transport::Usb ? usbmux::connect(endpoint.usb_device_id, kDefaultPort)
+                                                 : net::Socket::connect_tcp(endpoint.host, endpoint.port, timeout));
     };
 }
 
@@ -67,6 +70,7 @@ void Session::connect(const DeviceEndpoint& endpoint) {
         device_id_ = endpoint.id;
         endpoint_ = endpoint;
     }
+    set_state(SessionState::Connecting); // before anyone can ask about the old connection
     worker_ = std::jthread([this, endpoint](std::stop_token stop) { run(stop, endpoint); });
 }
 
@@ -145,15 +149,21 @@ void Session::set_video(const VideoChoice& choice) {
 
 void Session::set_control(CameraPosition camera, const ControlValue& setting) {
     const SetControl message{camera, setting};
-    {
-        std::scoped_lock lock(mutex_);
-        const auto same = [&](const SetControl& c) {
-            return c.camera == camera && c.setting.control == setting.control;
-        };
-        std::erase_if(controls_, same);
-        controls_.push_back(message);
-    }
+    remember_control(message);
     send(message);
+}
+
+void Session::remember_control(const SetControl& control) {
+    std::scoped_lock lock(mutex_);
+    std::erase_if(controls_, [&](const SetControl& c) {
+        return c.camera == control.camera && c.setting.control == control.setting.control;
+    });
+    controls_.push_back(control);
+}
+
+const char* Session::noun() const {
+    std::scoped_lock lock(mutex_);
+    return endpoint_ ? endpoint_->noun() : "iPhone";
 }
 
 Message Session::video_message_locked() const {
@@ -262,7 +272,9 @@ void Session::run(std::stop_token stop, DeviceEndpoint endpoint) {
             last_received_us_ = 0;
         }
         if (++attempt > options_.max_reconnect_attempts) {
-            set_state(SessionState::Failed, endpoint.transport == Transport::Usb
+            set_state(SessionState::Failed, endpoint.inbound()
+                                                ? "The phone didn't come back. Open Framebird on it and tap Connect."
+                                            : endpoint.transport == Transport::Usb
                                                 ? "Can't reach the iPhone over USB. Check the cable and "
                                                   "make sure Framebird is open on the phone."
                                                 : "Can't reach the iPhone over Wi-Fi. Make sure both "
@@ -302,7 +314,7 @@ Session::LinkEnd Session::run_link(std::stop_token stop, const DeviceEndpoint& e
                     return *end;
                 }
             } else if (now - last_received_us_ > static_cast<uint64_t>(options_.link_timeout.count()) * 1000) {
-                detail = "The iPhone stopped responding.";
+                detail = std::format("The {} stopped responding.", noun());
                 return LinkEnd::Retry;
             }
 
@@ -342,14 +354,14 @@ void Session::handshake(MessageChannel& channel, std::stop_token stop) {
         }
         if (auto* error = std::get_if<Error>(&*message)) {
             observer_.on_remote_error(*error);
-            const std::string reason(protocol::to_string(error->code));
+            const std::string reason = protocol::to_string(error->code, noun());
             if (is_permanent(error->code)) {
                 throw Refused(reason);
             }
             throw net::NetError(reason);
         }
     }
-    throw net::NetError("The iPhone didn't answer the handshake.");
+    throw net::NetError(std::format("The {} didn't answer the handshake.", noun()));
 }
 
 void Session::apply_desired_state(MessageChannel& channel) {
@@ -411,14 +423,24 @@ std::optional<Session::LinkEnd> Session::handle_message(MessageChannel& channel,
             [&](const Error& error) -> Result {
                 observer_.on_remote_error(error);
                 if (is_permanent(error.code)) {
-                    detail = std::string(protocol::to_string(error.code));
+                    detail = protocol::to_string(error.code, noun());
                     return LinkEnd::GiveUp;
                 }
                 return std::nullopt;
             },
             [&](const Bye& bye) -> Result {
-                detail = bye.reason.empty() ? "The iPhone closed the connection." : bye.reason;
-                return LinkEnd::Retry;
+                detail = bye.reason.empty() ? std::format("The {} closed the connection.", noun()) : bye.reason;
+                // An iPhone that comes back is dialled again; one that dials in does so by itself.
+                const std::optional<DeviceEndpoint> current = endpoint();
+                return current && current->inbound() ? LinkEnd::GiveUp : LinkEnd::Retry;
+            },
+            [&](const PhoneRequest& request) -> Result {
+                observer_.on_phone_request(request);
+                return std::nullopt;
+            },
+            [&](const SetControl& control) -> Result {
+                remember_control(control); // made on the phone: replay it after a reconnect too
+                return std::nullopt;
             },
             [](const auto&) -> Result {
                 return std::nullopt; // messages meant for the phone are ignored

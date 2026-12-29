@@ -10,6 +10,11 @@ namespace {
 
 constexpr uint8_t kKeyframeFlag = 0x01;
 
+// PhoneRequest: which fields the phone set.
+constexpr uint8_t kRequestStreaming = 0x01;
+constexpr uint8_t kRequestCamera = 0x02;
+constexpr uint8_t kRequestVideo = 0x04;
+
 template <typename... Ts>
 struct Overloaded : Ts... {
     using Ts::operator()...;
@@ -183,6 +188,32 @@ void write_payload(ByteWriter& w, const Message& message) {
                            write_control_value(w, value);
                        }
                    },
+                   [&](const Attach& m) {
+                       w.u16(m.protocol_version);
+                       w.string(m.platform);
+                       w.string(m.device_name);
+                       w.string(m.device_model);
+                       w.string(m.app_version);
+                       w.boolean(m.pair);
+                       w.blob(m.commitment);
+                   },
+                   [&](const AttachReply& m) {
+                       w.u8(static_cast<uint8_t>(m.status));
+                       w.string(m.computer_name);
+                       w.blob(m.nonce);
+                   },
+                   [&](const PairReveal& m) { w.blob(m.nonce); },
+                   [&](const PairConfirm& m) { w.boolean(m.matches); },
+                   [&](const PhoneRequest& m) {
+                       w.u8(static_cast<uint8_t>((m.streaming ? kRequestStreaming : 0) |
+                                                 (m.camera ? kRequestCamera : 0) | (m.video ? kRequestVideo : 0)));
+                       w.boolean(m.streaming.value_or(false));
+                       w.u8(static_cast<uint8_t>(m.camera.value_or(CameraPosition::Back)));
+                       const auto video = m.video.value_or(PhoneRequest::Video{});
+                       w.u16(video.height);
+                       w.u16(video.fps);
+                       w.u8(static_cast<uint8_t>(video.orientation));
+                   },
                    [](const StopStream&) {},
                    [](const RequestKeyframe&) {},
                },
@@ -296,12 +327,54 @@ Message read_payload(MessageType type, ByteReader& r) {
         }
         return m;
     }
+    case MessageType::Attach: {
+        Attach m;
+        m.protocol_version = r.u16();
+        m.platform = r.string();
+        m.device_name = r.string();
+        m.device_model = r.string();
+        m.app_version = r.string();
+        m.pair = r.boolean();
+        m.commitment = r.blob();
+        return m;
+    }
+    case MessageType::AttachReply: {
+        AttachReply m;
+        m.status = read_enum(r, AttachStatus::Declined);
+        m.computer_name = r.string();
+        m.nonce = r.blob();
+        return m;
+    }
+    case MessageType::PairReveal:
+        return PairReveal{r.blob()};
+    case MessageType::PairConfirm:
+        return PairConfirm{r.boolean()};
+    case MessageType::PhoneRequest: {
+        PhoneRequest m;
+        const uint8_t fields = r.u8();
+        const bool streaming = r.boolean();
+        const CameraPosition camera = read_camera(r);
+        PhoneRequest::Video video;
+        video.height = r.u16();
+        video.fps = r.u16();
+        video.orientation = read_enum(r, Orientation::Portrait);
+        if (fields & kRequestStreaming) {
+            m.streaming = streaming;
+        }
+        if (fields & kRequestCamera) {
+            m.camera = camera;
+        }
+        if (fields & kRequestVideo) {
+            m.video = video;
+        }
+        return m;
+    }
     }
     throw DecodeError("unhandled message type");
 }
 
 bool is_known_type(uint8_t raw) {
-    return raw >= static_cast<uint8_t>(MessageType::Hello) && raw <= static_cast<uint8_t>(MessageType::CameraState);
+    return raw >= static_cast<uint8_t>(MessageType::Hello) && raw <= static_cast<uint8_t>(MessageType::PhoneRequest);
 }
 
 } // namespace
@@ -359,6 +432,11 @@ std::string_view to_string(MessageType type) {
     case MessageType::SetVideoMode: return "SetVideoMode";
     case MessageType::SetControl: return "SetControl";
     case MessageType::CameraState: return "CameraState";
+    case MessageType::Attach: return "Attach";
+    case MessageType::AttachReply: return "AttachReply";
+    case MessageType::PairReveal: return "PairReveal";
+    case MessageType::PairConfirm: return "PairConfirm";
+    case MessageType::PhoneRequest: return "PhoneRequest";
     }
     return "Unknown";
 }
@@ -384,16 +462,20 @@ std::string_view to_string(CameraControl control) {
     return "Control";
 }
 
-std::string_view to_string(ErrorCode code) {
+std::string to_string(ErrorCode code, std::string_view phone) {
     switch (code) {
-    case ErrorCode::UnsupportedVersion: return "This iPhone app needs an update to work with this computer.";
-    case ErrorCode::CameraUnavailable: return "The iPhone camera is in use by another app.";
-    case ErrorCode::PermissionDenied: return "Allow camera access for Framebird in iPhone Settings.";
-    case ErrorCode::Busy: return "This iPhone is already streaming to another computer.";
-    case ErrorCode::ThermalLimit: return "The iPhone is too warm. Quality was reduced to let it cool down.";
+    case ErrorCode::UnsupportedVersion:
+        return std::format("This {} app needs an update to work with this computer.", phone);
+    case ErrorCode::CameraUnavailable: return std::format("The {} camera is in use by another app.", phone);
+    case ErrorCode::PermissionDenied:
+        return std::format("Allow camera access for Framebird in {} Settings.", phone);
+    case ErrorCode::Busy: return std::format("This {} is already streaming to another computer.", phone);
+    case ErrorCode::ThermalLimit:
+        return std::format("The {} is too warm. Quality was reduced to let it cool down.", phone);
+    case ErrorCode::NeedsConfirmation: return std::format("Tap Start on the {} to allow its camera.", phone);
     case ErrorCode::Unknown: break;
     }
-    return "Something went wrong on the iPhone.";
+    return std::format("Something went wrong on the {}.", phone);
 }
 
 } // namespace framebird::protocol

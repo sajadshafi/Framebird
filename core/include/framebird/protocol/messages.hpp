@@ -53,6 +53,7 @@ enum class ErrorCode : uint16_t {
     PermissionDenied = 3,
     Busy = 4,
     ThermalLimit = 5,
+    NeedsConfirmation = 6, // the phone's user hasn't allowed the camera to start yet
 };
 
 struct Hello {
@@ -193,6 +194,7 @@ struct ControlValue {
 };
 
 // Applies to `camera` whenever it's active, so each camera keeps its own adjustments.
+// A phone that dialled in sends it too, when the adjustment was made on the phone.
 struct SetControl {
     CameraPosition camera = CameraPosition::Back;
     ControlValue setting;
@@ -207,9 +209,65 @@ struct CameraState {
     [[nodiscard]] const ControlValue* control(CameraControl id) const;
 };
 
+// ---- Phones that dial in to the desktop (docs/protocol.md, "Receiver connections") ----
+
+inline constexpr size_t kPairingHashSize = 32;
+
+// First message on a receiver connection. With `pair`, asks for first-time
+// pairing and commits to the nonce it reveals later.
+struct Attach {
+    uint16_t protocol_version = kProtocolVersion;
+    std::string platform; // "android"
+    std::string device_name;
+    std::string device_model;
+    std::string app_version;
+    bool pair = false;
+    std::vector<uint8_t> commitment; // kPairingHashSize bytes when pairing, else empty
+};
+
+enum class AttachStatus : uint8_t {
+    Accepted = 0,           // the session follows, starting with the desktop's Hello
+    Pairing = 1,            // carries the desktop's nonce; the phone answers with PairReveal
+    NotPaired = 2,          // this desktop doesn't know the phone; pair first
+    Busy = 3,               // streaming from another phone, or pairing with one
+    UnsupportedVersion = 4,
+    Declined = 5,           // refused on the computer, timed out or failed verification
+};
+
+struct AttachReply {
+    AttachStatus status = AttachStatus::Accepted;
+    std::string computer_name;
+    std::vector<uint8_t> nonce; // kPairingHashSize bytes for Pairing, else empty
+};
+
+struct PairReveal {
+    std::vector<uint8_t> nonce;
+};
+
+// Whether the phone's user saw the same code on both screens.
+struct PairConfirm {
+    bool matches = false;
+};
+
+// What the user changed on the phone. The desktop owns the session, so it applies
+// the request and answers with the usual StartStream, SetCamera or SetVideoMode.
+struct PhoneRequest {
+    std::optional<bool> streaming;
+    std::optional<CameraPosition> camera;
+
+    // Resolution and frame rate, 0 meaning Auto, as chosen on the phone.
+    struct Video {
+        uint16_t height = 0;
+        uint16_t fps = 0;
+        Orientation orientation = Orientation::Landscape;
+        bool operator==(const Video&) const = default;
+    };
+    std::optional<Video> video;
+};
+
 using Message = std::variant<Hello, HelloAck, StartStream, StopStream, StreamFormat, VideoFrame, RequestKeyframe,
                              SetCamera, SetQuality, Ping, Pong, DeviceStatus, Error, Bye, SetVideoMode, SetControl,
-                             CameraState>;
+                             CameraState, Attach, AttachReply, PairReveal, PairConfirm, PhoneRequest>;
 
 MessageType type_of(const Message& message);
 
@@ -222,6 +280,7 @@ std::optional<Message> decode(const Packet& packet);
 std::string_view to_string(MessageType type);
 std::string_view to_string(CameraPosition camera);
 std::string_view to_string(CameraControl control);
-std::string_view to_string(ErrorCode code);
+// `phone` is what to call it in the sentence: "iPhone" or "phone".
+std::string to_string(ErrorCode code, std::string_view phone = "iPhone");
 
 } // namespace framebird::protocol

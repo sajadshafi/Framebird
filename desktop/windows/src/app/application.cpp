@@ -3,6 +3,7 @@
 #include "platform/strings.h"
 #include "vcam/shared_frames.h"
 
+#include <framebird/session/receiver.hpp>
 #include <framebird/util/clock.hpp>
 #include <framebird/util/log.hpp>
 
@@ -96,7 +97,14 @@ Application::Application(LaunchOptions options)
               refresh();
           });
       }),
-      session_(session_options(), *this) {
+      receiver_(computer_name(), {[this](const std::string& id) {
+                                      std::scoped_lock lock(session_info_mutex_);
+                                      return session_state_ != SessionState::Streaming || session_endpoint_ == id;
+                                  },
+                                  [this](const DeviceEndpoint& endpoint) {
+                                      dispatcher_.post([this, endpoint] { on_phone_attached(endpoint); });
+                                  }}),
+      session_(session_options(), *this, receiver_.connector()) {
     pipeline_.add_sink(preview_);
     pipeline_.add_sink(camera_sink_);
     view_.camera_name = win::to_utf8(camera_name());
@@ -125,6 +133,10 @@ int Application::run(HINSTANCE instance, int show_command) {
     } else {
         directory_.start();
     }
+    if (settings_.accept_phones) {
+        view_.notice = receiver_.start();
+    }
+    update_receiver_view();
     refresh();
 
     MSG message;
@@ -141,6 +153,10 @@ int Application::run(HINSTANCE instance, int show_command) {
 // ---- SessionObserver: called on the session worker thread -------------------
 
 void Application::on_state_changed(SessionState state, const std::string& detail) {
+    {
+        std::scoped_lock lock(session_info_mutex_);
+        session_state_ = state;
+    }
     if (state != SessionState::Streaming) {
         camera_sink_.on_stream_reset(); // apps see the idle picture, not a frozen frame
     }
@@ -154,7 +170,37 @@ void Application::on_state_changed(SessionState state, const std::string& detail
             view_.frames_dropping = false;
             slow_seconds_ = 0;
         }
+        if (state == SessionState::Failed && view_.current && view_.current->inbound() &&
+            session_.state() == SessionState::Failed) { // not when it has already dialled in again
+            drop_attached_phone(); // it left; only the phone can connect again
+        }
         refresh();
+    });
+}
+
+void Application::on_remote_error(const protocol::Error& error) {
+    dispatcher_.post([this, error] {
+        // iPhone errors already show through the session's state.
+        if (view_.current && view_.current->inbound()) {
+            view_.notice = protocol::to_string(error.code, view_.device_noun());
+            refresh();
+        }
+    });
+}
+
+void Application::on_phone_request(const protocol::PhoneRequest& request) {
+    dispatcher_.post([this, request] {
+        if (request.camera && *request.camera != view_.camera) {
+            select_camera(*request.camera);
+        }
+        if (request.video) {
+            select_video({request.video->height, request.video->fps, request.video->orientation});
+        }
+        if (request.streaming && *request.streaming) {
+            session_.start_stream(); // also when already streaming: the phone may have been waiting for its user
+        } else if (request.streaming) {
+            session_.stop_stream();
+        }
     });
 }
 
@@ -398,7 +444,7 @@ void Application::start_virtual_camera(bool offer_setup) {
             outdated ? L"Framebird has an updated camera component for Windows.\n\n"
                        L"Windows will ask for permission to install it."
                      : std::format(L"Framebird can add “{}” to Windows, so Teams, Meet, Zoom, OBS and other "
-                                   L"apps can use your iPhone as a camera.\n\nWindows will ask for permission once.",
+                                   L"apps can use your phone as a camera.\n\nWindows will ask for permission once.",
                                    camera_name());
         if (MessageBoxW(window_.hwnd(), text.c_str(), L"Set up Framebird Camera", MB_OKCANCEL | MB_ICONINFORMATION) ==
             IDOK) {
@@ -413,7 +459,8 @@ void Application::start_virtual_camera(bool offer_setup) {
 // ---- Discovery --------------------------------------------------------------
 
 void Application::on_devices_changed(std::vector<DeviceEndpoint> devices) {
-    view_.devices = std::move(devices);
+    discovered_ = std::move(devices);
+    publish_devices();
     view_.usb_available = directory_.usb_available();
 
     const auto listed = view_.current ? std::ranges::find(view_.devices, view_.current->id, &DeviceEndpoint::id)
@@ -434,6 +481,72 @@ void Application::on_devices_changed(std::vector<DeviceEndpoint> devices) {
     refresh();
 }
 
+// iPhones as discovered, then the Android phone that is connected to this computer.
+void Application::publish_devices() {
+    view_.devices = discovered_;
+    if (attached_) {
+        view_.devices.push_back(*attached_);
+    }
+}
+
+void Application::on_phone_attached(const DeviceEndpoint& endpoint) {
+    const bool same_phone = view_.current && view_.current->id == endpoint.id;
+    if (!same_phone && view_.session == SessionState::Streaming) {
+        return; // started streaming elsewhere in the meantime; the phone tries again
+    }
+    if (!same_phone) {
+        session_.stop_stream(); // wanting video from another device doesn't start this one's camera
+    }
+    attached_ = endpoint;
+    publish_devices();
+    update_receiver_view(); // it may have just been paired
+    connect_to(endpoint); // the user picked this computer on the phone
+}
+
+void Application::drop_attached_phone() {
+    attached_.reset();
+    publish_devices();
+    view_.notice = view_.detail;
+    view_.current.reset();
+    session_.disconnect();
+    view_.session = SessionState::Idle;
+    auto_connect();
+}
+
+void Application::set_accept_phones(bool enabled) {
+    std::string problem;
+    if (enabled) {
+        problem = receiver_.start();
+    } else {
+        if (view_.current && view_.current->inbound()) {
+            view_.detail.clear();
+            drop_attached_phone();
+        }
+        receiver_.stop();
+    }
+    settings_.accept_phones = enabled && problem.empty();
+    settings_.save();
+    view_.notice = problem;
+    update_receiver_view();
+    refresh();
+}
+
+void Application::forget_phone(const pairing::Fingerprint& phone) {
+    receiver_.phones().remove(phone);
+    if (view_.current && view_.current->id == inbound_endpoint_id(phone)) {
+        view_.detail.clear();
+        drop_attached_phone();
+    }
+    update_receiver_view();
+    refresh();
+}
+
+void Application::update_receiver_view() {
+    view_.accepting_phones = receiver_.running();
+    view_.receiver_address = receiver_.address();
+    view_.paired_phones = receiver_.phones().list();
+}
+
 void Application::auto_connect() {
     if (!view_.devices.empty()) {
         connect_to(view_.devices.front()); // USB entries come first
@@ -441,6 +554,14 @@ void Application::auto_connect() {
 }
 
 void Application::connect_to(const DeviceEndpoint& endpoint) {
+    if (!endpoint.inbound() && attached_) {
+        attached_.reset(); // the session says goodbye to it, and the phone stops trying
+        publish_devices();
+    }
+    {
+        std::scoped_lock lock(session_info_mutex_);
+        session_endpoint_ = endpoint.id;
+    }
     view_.current = endpoint;
     view_.device_name = endpoint.name;
     view_.cameras.clear();

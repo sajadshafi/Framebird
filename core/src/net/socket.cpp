@@ -221,21 +221,29 @@ size_t Socket::read_some(std::span<uint8_t> buffer) {
     return static_cast<size_t>(received);
 }
 
-bool Socket::wait_readable(std::chrono::milliseconds timeout) {
+namespace {
+
+bool wait_for_input(RawSocket s, std::chrono::milliseconds timeout) {
 #if defined(_WIN32)
     fd_set readable;
     FD_ZERO(&readable);
-    FD_SET(raw(handle_), &readable);
+    FD_SET(s, &readable);
     timeval tv{static_cast<long>(timeout.count() / 1000), static_cast<long>((timeout.count() % 1000) * 1000)};
     const int ready = ::select(0, &readable, nullptr, nullptr, &tv);
 #else
-    pollfd pfd{raw(handle_), POLLIN, 0};
+    pollfd pfd{s, POLLIN, 0};
     const int ready = ::poll(&pfd, 1, static_cast<int>(timeout.count()));
 #endif
     if (ready == kSocketError) {
         throw_error("wait failed");
     }
     return ready > 0;
+}
+
+} // namespace
+
+bool Socket::wait_readable(std::chrono::milliseconds timeout) {
+    return wait_for_input(raw(handle_), timeout);
 }
 
 void Socket::read_exact(std::span<uint8_t> buffer, std::optional<std::chrono::milliseconds> stall_timeout) {
@@ -331,6 +339,10 @@ Listener Listener::bind_tcp(uint16_t port, BindScope scope) {
     listener.port_ = ntohs(loopback ? reinterpret_cast<sockaddr_in&>(storage).sin_port
                                     : reinterpret_cast<sockaddr_in6&>(storage).sin6_port);
     return listener;
+}
+
+bool Listener::wait_acceptable(std::chrono::milliseconds timeout) {
+    return wait_for_input(raw(handle_), timeout);
 }
 
 Socket Listener::accept() {

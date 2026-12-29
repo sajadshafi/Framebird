@@ -86,6 +86,9 @@ public:
 
     static Listener bind_tcp(uint16_t port, BindScope scope = BindScope::AllInterfaces);
 
+    // Returns true once accept() won't block, false on timeout.
+    [[nodiscard]] bool wait_acceptable(std::chrono::milliseconds timeout);
+
     // Blocks until a client connects. Throws NetError once the listener is closed.
     Socket accept();
     void close();

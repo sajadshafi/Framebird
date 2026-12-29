@@ -2,7 +2,7 @@
 //
 //   framebird-phone-sim [--name "Desk iPhone"] [--port 47390] [--no-mdns] [--verbose]
 
-#include "mdns_advertiser.h"
+#include "platform/mdns_advertiser.h"
 #include "phone_server.h"
 #include "platform/strings.h"
 
@@ -45,9 +45,9 @@ int main(int argc, char** argv) {
     try {
         sim::PhoneServer server(options);
 
-        std::unique_ptr<sim::MdnsAdvertiser> advertiser;
+        std::unique_ptr<win::MdnsAdvertiser> advertiser;
         if (advertise) {
-            advertiser = std::make_unique<sim::MdnsAdvertiser>(
+            advertiser = std::make_unique<win::MdnsAdvertiser>(
                 win::to_wide(options.device_name), win::to_wide(protocol::kBonjourServiceType), options.port);
         }
         server.run();

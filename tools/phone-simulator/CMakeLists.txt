@@ -3,7 +3,7 @@
 add_executable(framebird-phone-sim
     src/main.cpp
     src/h264_encoder.cpp
-    src/mdns_advertiser.cpp
+    ${PROJECT_SOURCE_DIR}/desktop/windows/src/platform/mdns_advertiser.cpp
     src/phone_server.cpp
     src/test_pattern.cpp
 )

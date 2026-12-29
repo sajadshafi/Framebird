@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#141D26</color>
+    <color name="icon_background">#101C26</color>
+
+    <style name="Theme.Framebird" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorAccent">#46C5AE</item>
+    </style>
+</resources>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "framebird/net/socket.hpp"
+#include "framebird/net/stream.hpp"
 #include "framebird/protocol/messages.hpp"
 #include "framebird/session/quality.hpp"
 
@@ -29,6 +29,13 @@ struct DeviceEndpoint {
     std::string host; // Wi-Fi only
     uint16_t port = 0;
     uint32_t usb_device_id = 0; // USB only
+    // Set for phones that dial in to this computer (see Receiver) and different for
+    // every connection they make, so a phone that comes back counts as moved.
+    uint32_t inbound_link = 0;
+
+    [[nodiscard]] bool inbound() const { return inbound_link != 0; }
+    // What to call the device in messages. Only iPhones are reached by dialling out.
+    [[nodiscard]] const char* noun() const { return inbound() ? "phone" : "iPhone"; }
 
     bool operator==(const DeviceEndpoint&) const = default;
 };
@@ -65,6 +72,8 @@ public:
     virtual void on_device_status(const protocol::DeviceStatus& /*status*/) {}
     virtual void on_stats(const SessionStats& /*stats*/) {}
     virtual void on_remote_error(const protocol::Error& /*error*/) {}
+    // The user changed something on the phone; apply it with the usual commands.
+    virtual void on_phone_request(const protocol::PhoneRequest& /*request*/) {}
 };
 
 struct SessionOptions {
@@ -80,7 +89,7 @@ struct SessionOptions {
 };
 
 // Opens the byte stream to a device. Injectable so tests can use loopback.
-using Connector = std::function<net::Socket(const DeviceEndpoint&, std::chrono::milliseconds timeout)>;
+using Connector = std::function<std::unique_ptr<net::Stream>(const DeviceEndpoint&, std::chrono::milliseconds timeout)>;
 
 // Connects over usbmux for USB endpoints and plain TCP for Wi-Fi endpoints.
 Connector default_connector();
@@ -132,6 +141,8 @@ private:
     void stop_worker();
     void set_state(SessionState state, std::string detail = {});
     void send(const protocol::Message& message);
+    void remember_control(const protocol::SetControl& control);
+    [[nodiscard]] const char* noun() const; // "iPhone" or "phone"
     std::shared_ptr<protocol::MessageChannel> current_channel() const;
     void set_channel(std::shared_ptr<protocol::MessageChannel> channel);
 
