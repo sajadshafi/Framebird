@@ -58,6 +58,9 @@ public:
 
     void set_no_delay(bool enabled);
 
+    // Whether the other end is on this computer, which is how phones on a USB cable arrive.
+    [[nodiscard]] bool peer_is_local() const;
+
     void shutdown();
     void close();
 

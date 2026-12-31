@@ -42,7 +42,9 @@ struct ViewState {
     // Android phones, which connect to this computer.
     bool accepting_phones = false;
     std::string receiver_address; // for entering by hand on the phone; may be empty
+    bool confirms_new_phones = false;
     std::vector<TrustedPhone> paired_phones;
+    bool cable_needs_permission = false; // plugged in, but its user hasn't allowed this computer yet
 
     // The "Framebird Camera" device other apps select.
     vcam::CameraStatus camera_status = vcam::CameraStatus::NotInstalled;
@@ -62,21 +64,15 @@ struct ViewState {
         return device_info.capabilities_for(camera);
     }
 
-    // What to call the connected device: "iPhone", or "phone" for one that dialled in.
-    [[nodiscard]] std::string device_noun() const { return current ? current->noun() : "iPhone"; }
-
     // Which Framebird app the connected phone runs, for menus and About. Builds before
     // camera settings report neither a version nor their cameras.
     [[nodiscard]] std::string phone_app_summary() const {
-        if (current && current->inbound()) {
-            return "Android app " + device_info.app_version;
-        }
         const bool reports_cameras = !device_info.capabilities.empty();
         if (!device_info.app_version.empty()) {
-            return "iPhone app " + device_info.app_version + (reports_cameras ? "" : " · no camera settings");
+            return "Phone app " + device_info.app_version + (reports_cameras ? "" : " · no camera settings");
         }
-        return reports_cameras ? "iPhone app: early camera-settings build (no version)"
-                               : "iPhone app: older build without camera settings";
+        return reports_cameras ? "Phone app: early camera-settings build (no version)"
+                               : "Phone app: older build without camera settings";
     }
 };
 
@@ -99,6 +95,7 @@ public:
     virtual void set_preview_visible(bool visible) = 0; // false while minimized
     virtual void set_up_camera() = 0;
     virtual void set_accept_phones(bool enabled) = 0;
+    virtual void set_confirm_new_phones(bool enabled) = 0;
     virtual void forget_phone(const pairing::Fingerprint& phone) = 0;
     virtual void rename_camera(const std::string& name) = 0; // empty: back to the default name
 };

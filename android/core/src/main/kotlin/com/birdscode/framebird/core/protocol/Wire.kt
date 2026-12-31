@@ -1,6 +1,5 @@
 package com.birdscode.framebird.core.protocol
 
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -20,17 +19,30 @@ object Wire {
 /** The peer sent bytes that aren't valid protocol. The connection can't continue. */
 class ProtocolException(message: String) : IOException(message)
 
-/** Appends big-endian values. */
-class ByteWriter {
-    private val out = ByteArrayOutputStream(64)
+/** Appends big-endian values. With the exact [capacity], nothing is copied twice. */
+class ByteWriter(capacity: Int = 64) {
+    private var out = ByteArray(capacity)
+    var size = 0
+        private set
 
-    fun u8(value: Int) = out.write(value)
+    private fun reserve(count: Int): Int {
+        if (count > out.size - size) out = out.copyOf(maxOf(size + count, out.size * 2))
+        return size.also { size += count }
+    }
+
+    fun u8(value: Int) {
+        val at = reserve(1)
+        out[at] = value.toByte()
+    }
     fun u16(value: Int) { u8(value ushr 8); u8(value) }
     fun u32(value: Int) { u16(value ushr 16); u16(value) }
     fun i32(value: Int) = u32(value)
     fun u64(value: Long) { u32((value ushr 32).toInt()); u32(value.toInt()) }
     fun bool(value: Boolean) = u8(if (value) 1 else 0)
-    fun bytes(value: ByteArray) = out.write(value, 0, value.size)
+    fun bytes(value: ByteArray) {
+        val at = reserve(value.size)
+        value.copyInto(out, at)
+    }
 
     fun string(value: String) {
         var utf8 = value.toByteArray(Charsets.UTF_8)
@@ -51,7 +63,8 @@ class ByteWriter {
         values.forEach(write)
     }
 
-    fun toByteArray(): ByteArray = out.toByteArray()
+    /** What was written. The writer is done after this. */
+    fun toByteArray(): ByteArray = if (size == out.size) out else out.copyOf(size)
 
     private companion object {
         const val MAX_STRING = 0xFFFF
@@ -108,13 +121,15 @@ class ByteReader(private val data: ByteArray) {
 }
 
 class PacketHeader(val type: Int, val length: Int) {
-    fun encode(): ByteArray = ByteWriter().apply {
-        u32(Wire.MAGIC)
-        u8(Wire.VERSION)
-        u8(type)
-        u16(0) // reserved
-        u32(length)
-    }.toByteArray()
+    fun write(out: ByteWriter) {
+        out.u32(Wire.MAGIC)
+        out.u8(Wire.VERSION)
+        out.u8(type)
+        out.u16(0) // reserved
+        out.u32(length)
+    }
+
+    fun encode(): ByteArray = ByteWriter(Wire.HEADER_SIZE).also(::write).toByteArray()
 
     companion object {
         fun decode(bytes: ByteArray): PacketHeader {

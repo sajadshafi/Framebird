@@ -5,7 +5,7 @@ Every Framebird app speaks this protocol over one TCP stream. Who opens that str
 | Phone | Listens | Service | Port | Transport |
 | --- | --- | --- | --- | --- |
 | iPhone | the phone | `_framebird._tcp` | 47390 | plain TCP over Wi-Fi, or through `usbmuxd` over USB |
-| Android | the desktop | `_framebird-rx._tcp` | 47391 | mutual TLS over Wi-Fi, see [Receiver connections](#receiver-connections) |
+| Android | the desktop | `_framebird-rx._tcp` | 47391 | mutual TLS over Wi-Fi or a USB cable, see [Receiver connections](#receiver-connections) |
 
 Once connected, both are the same: the desktop sends `Hello` and runs the session. "Desktop" and "phone" below never depend on who dialled.
 
@@ -134,7 +134,7 @@ On the iPhone, exposure time and ISO are one custom exposure: while either is ma
 
 ## Receiver connections
 
-Android phones dial in to the desktop. The desktop listens only while the user has turned on ⋯ → **Android phones** → **Let Android phones connect over Wi-Fi**; it is off by default, and then no port is open and nothing is advertised. iPhone discovery and connections are the same either way.
+Android phones dial in to the desktop. The desktop listens unless the user turns off ⋯ → **Android phones** → **Let Android phones connect**; then no port is open and nothing is advertised. iPhone discovery and connections are the same either way.
 
 ### Discovery
 
@@ -149,11 +149,17 @@ DNS-SD service `_framebird-rx._tcp` in `local.`, instance name = the computer's 
 
 Unknown keys are ignored. If two computers have the same name, DNS-SD renames one ("PC (2)"); one computer seen on several interfaces is merged by `id`. All of this is unauthenticated and only helps to choose: identity is proven by the certificate. The user can also type the address the desktop shows.
 
+### USB cable
+
+Android offers no public way to talk over the cable except its debugging bridge, adb, so the phone needs **USB debugging** on and its user's one-time permission for the computer. While the receiver runs, the desktop asks the adb server on `127.0.0.1:5037` every 2 seconds for phones on a cable and sets `reverse:forward:tcp:47391;tcp:<receiver port>` on each. The phone then reaches the receiver at its own `127.0.0.1:47391`. If no adb server runs, the Windows app starts the one it ships with, and stops it again on exit.
+
+Nothing announces the cable, so the phone, while its app is open and USB debugging is on, tries that port every 2 seconds. A completed TLS handshake means a computer is there, and tells which one. From there it is an ordinary receiver connection, encryption included. The desktop marks connections from its own loopback address as USB. The phone connects by itself, prefers the cable to the network, and still waits for Start before sending video.
+
 ### Encryption and identity
 
 - TLS 1.2 with ECDHE-ECDSA and AES-GCM, always with certificates from **both** sides. No session resumption. A desktop may offer TLS 1.3 as well; the Windows app doesn't yet.
 - Each side makes a P-256 key once and a self-signed certificate for it. Its identity (*fingerprint*) is the SHA-256 of the certificate's DER bytes. Names and dates in the certificate mean nothing.
-- After pairing each side accepts only the other's exact fingerprint. The phone checks it during the handshake, before sending anything; the desktop checks it before answering `Attach`.
+- From the first connection on, the phone accepts only that exact fingerprint for that computer, and checks it during the handshake, before sending anything. The desktop accepts any phone, or only paired ones if its user turned on **Ask before a new phone connects**; it checks that before answering `Attach`.
 - Keys can't be exported: they live in the Windows key store (CNG) and Android's key store.
 
 ### Attach
@@ -169,9 +175,11 @@ phone                                       desktop
 
 `AttachReply.status`: `0` accepted · `1` pairing, with the desktop's nonce · `2` not paired · `3` busy (another phone streams or is pairing) · `4` unsupported version · `5` declined. After a refusal the phone hangs up.
 
-A paired phone that dials again replaces its earlier connection.
+A phone that dials again replaces its earlier connection.
 
 ### Pairing
+
+Only when the desktop's user turned on **Ask before a new phone connects** (off by default). The desktop then answers an unknown phone's `Attach(pair = false)` with *not paired*, and the phone dials the same computer again to pair:
 
 ```
 phone                                       desktop
@@ -207,11 +215,13 @@ Assessed for a hostile device on the same network:
 | Threat | Outcome |
 | --- | --- |
 | Reading or changing video or commands | Prevented by TLS |
-| Posing as a paired computer (spoofed mDNS, ARP or DNS) | Prevented: wrong fingerprint, nothing is sent |
-| Sending video to the desktop as an unknown phone | Refused with *not paired* |
+| Posing as a computer the phone already knows (spoofed mDNS, ARP or DNS) | Prevented: wrong fingerprint, nothing is sent |
+| Posing as a computer the first time a phone connects | **Possible by default**: the phone's user chooses by name only. Prevented by comparing codes when the desktop asks |
+| Sending video to the desktop as an unknown phone | **Possible by default** while no other phone streams: someone on the same network could show a picture in Framebird, and in apps using its camera. Refused with *not paired* when the desktop asks. It never gives access to the computer or to a phone's camera |
+| Another app on the phone posing as the computer on the cable | Possible with USB debugging on; it gets the phone's name, and video only if the user presses Start |
 | Interception during pairing | Codes differ. Relies on the users actually comparing them |
-| Making pairing questions pop up | Possible while the option is on, one at a time with a 5 s pause; the default answer is "Don't pair" |
-| Seeing that a computer runs Framebird, its name and `id` | Possible while the option is on: mDNS is public by design |
+| Making pairing questions pop up | Possible while the desktop asks, one at a time with a 5 s pause; the default answer is "Don't pair" |
+| Seeing that a computer runs Framebird, its name and `id` | Possible while phones may connect: mDNS is public by design |
 | Blocking or flooding the connection | Possible, as with any local service. At most 4 connections may be unauthenticated at once |
 | Someone using an unlocked paired phone or computer | Out of scope; Forget on either side ends the pairing |
 

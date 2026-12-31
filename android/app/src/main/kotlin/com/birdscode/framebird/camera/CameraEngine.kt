@@ -15,6 +15,7 @@ import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -119,7 +120,7 @@ class CameraEngine(
         if (previewCamera !in cameras) list.firstOrNull()?.let { previewCamera = it.position }
     }
 
-    private fun permitted() = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    fun permitted() = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     // ---- What is wanted ----------------------------------------------------------
 
@@ -212,15 +213,18 @@ class CameraEngine(
     private fun bind(camera: PhoneCamera, size: Size, stream: Streaming?) {
         val controls = controls.getValue(camera.position)
         val builder = Preview.Builder().setResolutionSelector(
-            ResolutionSelector.Builder().setResolutionStrategy(
-                ResolutionStrategy(size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
-            ).build(),
+            ResolutionSelector.Builder()
+                // CameraX prefers 4:3 unless told otherwise, whatever size is asked for.
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(ResolutionStrategy(size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                .build(),
         )
         Camera2Interop.Extender(builder)
             .setSessionCaptureCallback(controls.measurements)
             .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(CAMERA_FPS, CAMERA_FPS))
         val preview = builder.build()
         preview.setSurfaceProvider(renderer.executor) { request ->
+            log("camera delivers ${request.resolution} for $size")
             val input = renderer.Input(request.resolution.width, request.resolution.height, camera.portraitWhenNatural)
             request.provideSurface(input.surface, renderer.executor) { input.release() }
         }

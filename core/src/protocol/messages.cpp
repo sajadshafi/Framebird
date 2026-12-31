@@ -462,20 +462,20 @@ std::string_view to_string(CameraControl control) {
     return "Control";
 }
 
-std::string to_string(ErrorCode code, std::string_view phone) {
+std::string to_string(ErrorCode code) {
     switch (code) {
     case ErrorCode::UnsupportedVersion:
-        return std::format("This {} app needs an update to work with this computer.", phone);
-    case ErrorCode::CameraUnavailable: return std::format("The {} camera is in use by another app.", phone);
+        return "The phone app needs an update to work with this computer.";
+    case ErrorCode::CameraUnavailable: return "The phone's camera is in use by another app.";
     case ErrorCode::PermissionDenied:
-        return std::format("Allow camera access for Framebird in {} Settings.", phone);
-    case ErrorCode::Busy: return std::format("This {} is already streaming to another computer.", phone);
+        return "Allow camera access for Framebird in the phone's settings.";
+    case ErrorCode::Busy: return "This phone is already streaming to another computer.";
     case ErrorCode::ThermalLimit:
-        return std::format("The {} is too warm. Quality was reduced to let it cool down.", phone);
-    case ErrorCode::NeedsConfirmation: return std::format("Tap Start on the {} to allow its camera.", phone);
+        return "The phone is too warm. Quality was reduced to let it cool down.";
+    case ErrorCode::NeedsConfirmation: return "Tap Start on the phone to allow its camera.";
     case ErrorCode::Unknown: break;
     }
-    return std::format("Something went wrong on the {}.", phone);
+    return "Something went wrong on the phone.";
 }
 
 } // namespace framebird::protocol

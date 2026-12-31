@@ -36,6 +36,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#BinDir}\Framebird.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\FramebirdCamera.dll"; DestDir: "{app}"; Flags: ignoreversion
+; Connects Android phones over USB.
+Source: "{#BinDir}\adb\*"; DestDir: "{app}\adb"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\Framebird.exe"

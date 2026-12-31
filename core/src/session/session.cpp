@@ -161,11 +161,6 @@ void Session::remember_control(const SetControl& control) {
     controls_.push_back(control);
 }
 
-const char* Session::noun() const {
-    std::scoped_lock lock(mutex_);
-    return endpoint_ ? endpoint_->noun() : "iPhone";
-}
-
 Message Session::video_message_locked() const {
     const Transport transport = endpoint_ ? endpoint_->transport : Transport::WiFi;
     const HelloAck device = device_.value_or(HelloAck{});
@@ -275,9 +270,9 @@ void Session::run(std::stop_token stop, DeviceEndpoint endpoint) {
             set_state(SessionState::Failed, endpoint.inbound()
                                                 ? "The phone didn't come back. Open Framebird on it and tap Connect."
                                             : endpoint.transport == Transport::Usb
-                                                ? "Can't reach the iPhone over USB. Check the cable and "
+                                                ? "Can't reach the phone over USB. Check the cable and "
                                                   "make sure Framebird is open on the phone."
-                                                : "Can't reach the iPhone over Wi-Fi. Make sure both "
+                                                : "Can't reach the phone over Wi-Fi. Make sure both "
                                                   "devices are on the same network and Framebird is open.");
             return;
         }
@@ -314,7 +309,7 @@ Session::LinkEnd Session::run_link(std::stop_token stop, const DeviceEndpoint& e
                     return *end;
                 }
             } else if (now - last_received_us_ > static_cast<uint64_t>(options_.link_timeout.count()) * 1000) {
-                detail = std::format("The {} stopped responding.", noun());
+                detail = "The phone stopped responding.";
                 return LinkEnd::Retry;
             }
 
@@ -354,14 +349,14 @@ void Session::handshake(MessageChannel& channel, std::stop_token stop) {
         }
         if (auto* error = std::get_if<Error>(&*message)) {
             observer_.on_remote_error(*error);
-            const std::string reason = protocol::to_string(error->code, noun());
+            const std::string reason = protocol::to_string(error->code);
             if (is_permanent(error->code)) {
                 throw Refused(reason);
             }
             throw net::NetError(reason);
         }
     }
-    throw net::NetError(std::format("The {} didn't answer the handshake.", noun()));
+    throw net::NetError("The phone didn't answer the handshake.");
 }
 
 void Session::apply_desired_state(MessageChannel& channel) {
@@ -423,13 +418,13 @@ std::optional<Session::LinkEnd> Session::handle_message(MessageChannel& channel,
             [&](const Error& error) -> Result {
                 observer_.on_remote_error(error);
                 if (is_permanent(error.code)) {
-                    detail = protocol::to_string(error.code, noun());
+                    detail = protocol::to_string(error.code);
                     return LinkEnd::GiveUp;
                 }
                 return std::nullopt;
             },
             [&](const Bye& bye) -> Result {
-                detail = bye.reason.empty() ? std::format("The {} closed the connection.", noun()) : bye.reason;
+                detail = bye.reason.empty() ? "The phone closed the connection." : bye.reason;
                 // An iPhone that comes back is dialled again; one that dials in does so by itself.
                 const std::optional<DeviceEndpoint> current = endpoint();
                 return current && current->inbound() ? LinkEnd::GiveUp : LinkEnd::Retry;

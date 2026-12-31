@@ -6,6 +6,7 @@
 
 #include <framebird/session/receiver.hpp>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -14,7 +15,7 @@ namespace framebird::app {
 
 // Lets Android phones find this computer and connect to it: the core Receiver with
 // Windows' TLS, mDNS advertising, the pairing dialog and the list of paired phones.
-// Off until the user turns it on, so nothing listens on the network before that.
+// Any phone on the network may connect unless the user wants to be asked first.
 class PhoneReceiver final : public ReceiverDelegate {
 public:
     struct Callbacks {
@@ -33,12 +34,16 @@ public:
     // Where a phone can reach this computer by hand, e.g. "192.168.1.20:47391".
     [[nodiscard]] std::string address() const;
 
+    [[nodiscard]] uint16_t port() const { return receiver_.port(); }
+    void set_confirms_new_phones(bool confirms) { confirms_new_phones_ = confirms; }
+
     [[nodiscard]] TrustedPhones& phones() { return phones_; }
     Connector connector() { return receiver_.connector(); }
 
 private:
     SecureLink secure(net::Socket socket, std::stop_token stop) override;
     pairing::Fingerprint identity() override;
+    bool confirms_new_phones() override { return confirms_new_phones_; }
     bool is_trusted(const pairing::Fingerprint& phone) override;
     void trust(const pairing::Fingerprint& phone, const std::string& name) override;
     bool can_accept(const std::string& endpoint_id) override;
@@ -48,6 +53,7 @@ private:
     std::string computer_name_;
     Callbacks callbacks_;
     TrustedPhones phones_;
+    std::atomic<bool> confirms_new_phones_{false};
     std::unique_ptr<win::TlsServer> tls_;
     std::unique_ptr<win::MdnsAdvertiser> advertiser_;
     Receiver receiver_; // last: its threads stop before what they use goes away

@@ -19,6 +19,25 @@ class CameraMathTest {
     )
 
     @Test
+    fun `the preview is drawn no larger than 720p video, in the shape of its view`() {
+        assertEquals(1080 to 600, CameraMath.previewSize(1080, 600))
+        assertEquals(1280 to 720, CameraMath.previewSize(2560, 1440))
+        assertEquals(728 to 1280, CameraMath.previewSize(1080, 1900))
+        assertEquals(1280 to 1, CameraMath.previewSize(4000, 1))
+    }
+
+    @Test
+    fun `pictures of another shape are cropped, not stretched`() {
+        assertEquals(1f to 1f, CameraMath.videoCrop(1920, 1080, portrait = true))
+        // 4:3, as most sensors are: 1440x1080 of which 1440x810 is used.
+        assertEquals(0.75f to 1f, CameraMath.videoCrop(1440, 1080, portrait = true))
+        assertEquals(1f to 0.75f, CameraMath.videoCrop(1440, 1080, portrait = false))
+        val (width, height) = CameraMath.videoCrop(2400, 1080, portrait = false)
+        assertEquals(1920f, 2400 * width, 0.5f)
+        assertEquals(1f, height)
+    }
+
+    @Test
     fun `controls come from what the camera can do`() {
         val controls = CameraMath.controls(full).associateBy { it.control }
         assertEquals(ControlRange(CameraControlId.Zoom, 100, 800, 10, 100), controls[CameraControlId.Zoom])

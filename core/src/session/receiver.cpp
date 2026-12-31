@@ -125,6 +125,7 @@ void Receiver::reap_connections() {
 }
 
 void Receiver::serve(std::stop_token stop, net::Socket socket) try {
+    const bool on_cable = socket.peer_is_local();
     SecureLink link = delegate_.secure(std::move(socket), stop);
     MessageChannel channel(std::move(link.stream));
     channel.set_max_payload(kMaxAttachPayload);
@@ -166,7 +167,7 @@ void Receiver::serve(std::stop_token stop, net::Socket socket) try {
             refuse(AttachStatus::Declined);
             return;
         }
-    } else if (!delegate_.is_trusted(link.peer)) {
+    } else if (delegate_.confirms_new_phones() && !delegate_.is_trusted(link.peer)) {
         refuse(AttachStatus::NotPaired);
         return;
     }
@@ -174,7 +175,7 @@ void Receiver::serve(std::stop_token stop, net::Socket socket) try {
     DeviceEndpoint endpoint;
     endpoint.id = inbound_endpoint_id(link.peer);
     endpoint.name = attach.device_name;
-    endpoint.transport = Transport::WiFi;
+    endpoint.transport = on_cable ? Transport::Usb : Transport::WiFi;
     if (!delegate_.can_accept(endpoint.id)) {
         refuse(AttachStatus::Busy);
         return;

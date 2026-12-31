@@ -46,10 +46,12 @@ internal fun ComputerList(state: AppState, actions: Actions, enterAddress: () ->
         val paired = known.any { it.fingerprint.advertisedId == record.advertisedId }
         val detail = when {
             !record.compatible -> R.string.needs_update
+            record.address.overCable -> R.string.usb_cable
             paired -> R.string.paired
-            else -> R.string.tap_to_pair
+            else -> R.string.tap_to_connect
         }
-        ComputerRow(record.name, stringResource(detail), record.compatible) { actions.connect(record) }
+        val name = known.takeIf { record.address.overCable }?.find { it.fingerprint.advertisedId == record.advertisedId }?.name
+        ComputerRow(name ?: record.name, stringResource(detail), record.compatible) { actions.connect(record) }
     }
     // Paired ones that weren't found can still be tried at their last address.
     for (computer in known.filter { c -> state.found.none { it.advertisedId == c.fingerprint.advertisedId } }) {

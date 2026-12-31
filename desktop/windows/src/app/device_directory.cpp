@@ -43,7 +43,7 @@ void DeviceDirectory::poll_usb(std::stop_token stop) {
             for (const auto& device : usbmux::list_devices()) {
                 DeviceEndpoint endpoint;
                 endpoint.id = "usb:" + device.serial_number;
-                endpoint.name = "iPhone";
+                endpoint.name = "Phone"; // until it says what it's called
                 endpoint.transport = Transport::Usb;
                 endpoint.usb_device_id = device.device_id;
                 found.push_back(std::move(endpoint));

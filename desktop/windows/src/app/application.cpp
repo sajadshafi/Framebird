@@ -104,7 +104,15 @@ Application::Application(LaunchOptions options)
                                   [this](const DeviceEndpoint& endpoint) {
                                       dispatcher_.post([this, endpoint] { on_phone_attached(endpoint); });
                                   }}),
+      cable_([this](bool waiting) {
+                 dispatcher_.post([this, waiting] {
+                     view_.cable_needs_permission = waiting;
+                     refresh();
+                 });
+             },
+             options_.cable_to_emulators),
       session_(session_options(), *this, receiver_.connector()) {
+    receiver_.set_confirms_new_phones(settings_.confirm_new_phones);
     pipeline_.add_sink(preview_);
     pipeline_.add_sink(camera_sink_);
     view_.camera_name = win::to_utf8(camera_name());
@@ -134,7 +142,7 @@ int Application::run(HINSTANCE instance, int show_command) {
         directory_.start();
     }
     if (settings_.accept_phones) {
-        view_.notice = receiver_.start();
+        view_.notice = start_receiver();
     }
     update_receiver_view();
     refresh();
@@ -180,9 +188,9 @@ void Application::on_state_changed(SessionState state, const std::string& detail
 
 void Application::on_remote_error(const protocol::Error& error) {
     dispatcher_.post([this, error] {
-        // iPhone errors already show through the session's state.
+        // Errors from phones this computer dialled already show through the session's state.
         if (view_.current && view_.current->inbound()) {
-            view_.notice = protocol::to_string(error.code, view_.device_noun());
+            view_.notice = protocol::to_string(error.code);
             refresh();
         }
     });
@@ -406,6 +414,8 @@ void Application::rename_camera(const std::string& name) {
     // Re-publishing under the new name replaces the device. Not set up yet: the name applies once it is.
     if (view_.camera_status == vcam::CameraStatus::Available || view_.camera_status == vcam::CameraStatus::Failed) {
         virtual_camera_.publish(camera_name());
+        // To Windows it's another device, so apps keep looking for the old one.
+        view_.notice = std::format("In OBS and other apps, choose “{}” as the camera again.", view_.camera_name);
     }
     refresh();
 }
@@ -516,17 +526,34 @@ void Application::drop_attached_phone() {
 void Application::set_accept_phones(bool enabled) {
     std::string problem;
     if (enabled) {
-        problem = receiver_.start();
+        problem = start_receiver();
     } else {
         if (view_.current && view_.current->inbound()) {
             view_.detail.clear();
             drop_attached_phone();
         }
+        cable_.stop();
         receiver_.stop();
     }
     settings_.accept_phones = enabled && problem.empty();
     settings_.save();
     view_.notice = problem;
+    update_receiver_view();
+    refresh();
+}
+
+std::string Application::start_receiver() {
+    std::string problem = receiver_.start();
+    if (problem.empty()) {
+        cable_.start(receiver_.port());
+    }
+    return problem;
+}
+
+void Application::set_confirm_new_phones(bool enabled) {
+    receiver_.set_confirms_new_phones(enabled);
+    settings_.confirm_new_phones = enabled;
+    settings_.save();
     update_receiver_view();
     refresh();
 }
@@ -543,6 +570,7 @@ void Application::forget_phone(const pairing::Fingerprint& phone) {
 
 void Application::update_receiver_view() {
     view_.accepting_phones = receiver_.running();
+    view_.confirms_new_phones = settings_.confirm_new_phones;
     view_.receiver_address = receiver_.address();
     view_.paired_phones = receiver_.phones().list();
 }

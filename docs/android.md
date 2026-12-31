@@ -1,15 +1,29 @@
 # Android app
 
-The Android app (`android/`) sends a phone's camera to the desktop app over Wi-Fi. How it's put together is in [architecture.md](architecture.md#android-app-android), and how it connects in [protocol.md](protocol.md#receiver-connections).
+The Android app (`android/`) sends a phone's camera to the desktop app over Wi-Fi or a USB cable. How it's put together is in [architecture.md](architecture.md#android-app-android), and how it connects in [protocol.md](protocol.md#receiver-connections).
 
 ## Using it
 
-1. On the computer: ⋯ → **Android phones** → **Let Android phones connect over Wi-Fi**. Windows asks once whether Framebird may use the network. Allow it for the kind of network you're on; "Public" is what Windows calls most home networks unless you changed it.
-2. On the phone: open Framebird, allow the camera, and choose the computer. If it isn't listed, use **Enter address** with the address the computer shows. Guest Wi-Fi and many office networks keep devices apart; neither way works there.
-3. Compare the six digits on both screens and confirm on both.
-4. Press **Start camera**.
+1. On the computer: open Framebird. Windows asks once whether it may use the network. Allow it for the kind of network you're on; "Public" is what Windows calls most home networks unless you changed it.
+2. On the phone: open Framebird, allow the camera, and choose the computer. If it isn't listed, use **Enter address** with the address the computer shows under ⋯ → **Android phones**. Guest Wi-Fi and many office networks keep devices apart; neither way works there.
+3. Press **Start camera**.
 
 Next time the phone connects by itself while Framebird is open, and waits for Start.
+
+Any phone on the same network may connect. On a shared network, turn on ⋯ → **Android phones** → **Ask before a new phone connects**: a new phone then needs the same six digits confirmed on both screens. What that protects is in [protocol.md](protocol.md#what-this-protects-and-what-it-doesnt).
+
+### USB cable
+
+1. On the phone, once: Settings → About → tap **Build number** seven times, then turn on **USB debugging** in Developer options.
+2. Plug the phone into the computer, with Framebird open on both.
+3. The phone asks **Allow USB debugging?** the first time. Tick "Always allow" and tap Allow.
+
+The phone connects by itself and shows "USB cable". USB debugging lets a computer you allowed control the phone, so allow only your own.
+
+### In OBS and other apps
+
+- Choose the camera named in Framebird's ⋯ menu, "Framebird Camera" unless you renamed it. After a rename, choose it again: to Windows it's a new device.
+- Windows gives this camera to one app, and one source, at a time. To use it in several OBS scenes, add it once and use **Add existing** in the others.
 
 ## Building
 
@@ -28,7 +42,7 @@ Kotlin and lint warnings are errors.
 | --- | --- | --- |
 | Protocol, pairing, session, quality policy | `./gradlew :core:test` | nothing |
 | The phone's code against the real Windows receiver | the same, with `FRAMEBIRD_RECEIVER_PROBE` set to the path of `framebird-receiver-probe.exe` | a Windows build |
-| Discovery, encoder, key store, screens | `./gradlew :app:connectedDebugAndroidTest` | phone or emulator |
+| Discovery, encoder, picture shape, key store, screens | `./gradlew :app:connectedDebugAndroidTest` | phone or emulator |
 
 The device tests uninstall the app when they finish, including its pairings.
 
@@ -38,7 +52,7 @@ The device tests uninstall the app when they finish, including its pairings.
 ./build/windows-release/tools/receiver-probe/framebird-receiver-probe.exe --loopback --pair yes --save-frame frame.bmp
 ```
 
-An emulator reaches the computer at `10.0.2.2`. Its network doesn't pass mDNS, so use **Enter address** there. Use a Release build of the desktop for anything about speed: a Debug build can't convert 720p30 in time.
+An emulator reaches the computer at `10.0.2.2`. Its network doesn't pass mDNS, so use **Enter address** there, or start Framebird with `--cable-to-emulators` to test the cable route. `framebird-receiver-probe --open` lets phones in without a code. Use a Release build of the desktop for anything about speed: a Debug build can't convert 720p30 in time.
 
 ## Releasing
 
@@ -60,13 +74,13 @@ Before the first Play release: create the key, extend the [privacy policy](https
 | Modes | 720p and 1080p, at 24 or 30 fps, landscape or portrait. Only those the camera and the encoder both report |
 | Cameras | the main rear and front camera |
 | Controls | zoom, light, exposure compensation, ISO, shutter, focus, mirror, upside down. Only those the camera reports |
-| Not offered | 60 fps, 1440p, 4K, white balance, separate lenses, USB, sound |
+| Not offered | 60 fps, 1440p, 4K, white balance, separate lenses, sound |
 
 To add a mode, extend `CameraCatalog.MODES` after a 30-minute run on real phones, not before.
 
 ## What has been verified
 
-29 December 2026, on the Android 16 emulator (API 36, x86_64, software H.264 encoder) and Windows 11. **No real phone yet.**
+29 December 2026, on the Android 16 emulator (API 36, x86_64, software H.264 encoder) and Windows 11. A OnePlus Nord 5G streamed 1080p over Wi-Fi with an earlier build; the fixes made after that (picture shape, cable, no approval) have **not run on a real phone yet**.
 
 | Check | Result |
 | --- | --- |
@@ -81,6 +95,8 @@ To add a mode, extend `CameraCatalog.MODES` after a 30-minute run on real phones
 | App in the background while sending; network lost and back | keeps sending; carries on by itself |
 | Camera permission revoked while sending | Android ends the app, the camera is released, and the app asks again when opened |
 | All offered controls | set from the computer, read back, and reset on the phone. Visible effect not judged: the emulator's camera isn't a real one |
+| A camera that only delivers 4:3 | cropped to 16:9; a circle stays round (it was 1.34 times too wide before) |
+| Cable route, through adb to the emulator | connects by itself on first launch without a code, 30 fps at the Windows camera, resumes within 7 s after the link was cut |
 | Text at 200% | everything reachable |
 
 Still to do before calling any phone supported:

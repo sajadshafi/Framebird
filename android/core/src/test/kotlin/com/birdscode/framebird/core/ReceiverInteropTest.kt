@@ -133,6 +133,17 @@ class ReceiverInteropTest {
     }
 
     @Test
+    fun `an open receiver lets a new phone straight in`() {
+        val probe = Probe("--open")
+        val session = session(identity("phone"))
+        session.pair("PC", probe.address)
+        val status = session.await("ready") { it.phase == Phase.Ready }
+        assertEquals("Receiver probe", status.computerName)
+        assertEquals(probe.await("listening").substringAfter("fingerprint="), saved.single().fingerprint.hex)
+        assertTrue(probe.lines.none { it.startsWith("pairing") })
+    }
+
+    @Test
     fun `strangers and refused phones stay out`() {
         val probe = Probe("--pair", "no")
         val session = session(identity("stranger"))

@@ -63,8 +63,8 @@ Availability VideoPath::check(uint16_t height, uint16_t fps) const {
     if (from_presets_ && (phone == 0 || fps > phone)) {
         // An older iPhone app only knows a few presets; the camera itself may well do more.
         return {Limiter::Phone, fps > phone && phone != 0
-                                    ? std::format("Update Framebird on the iPhone for {} fps at {}", fps, size)
-                                    : std::format("Update Framebird on the iPhone for {}", size)};
+                                    ? std::format("Update Framebird on the phone for {} fps at {}", fps, size)
+                                    : std::format("Update Framebird on the phone for {}", size)};
     }
     if (phone == 0) {
         return {Limiter::Phone, std::format("This camera can't capture {}", size)};

@@ -4,7 +4,7 @@
 
 **Your phone camera, ready on your computer.**
 
-Framebird turns an iPhone or Android phone into a quiet, dependable camera for calls, streams and recordings. The phone captures and encodes video, and the desktop app connects over USB (iPhone) or same-network Wi-Fi, shows a live preview and presents the camera to other apps.
+Framebird turns an iPhone or Android phone into a quiet, dependable camera for calls, streams and recordings. The phone captures and encodes video, and the desktop app connects over USB or same-network Wi-Fi, shows a live preview and presents the camera to other apps.
 
 Designed by **BirdsCode**. Free to download and use.
 
@@ -16,7 +16,7 @@ Designed by **BirdsCode**. Free to download and use.
 | [`desktop/windows/`](desktop/windows) | Windows desktop app: Win32 + Direct2D UI, Media Foundation decoding, mDNS discovery | C++20 |
 | [`desktop/macos/`](desktop/macos) | macOS desktop app (planned): SwiftUI shell over `core`, VideoToolbox decoding, Camera Extension | Swift / C++ |
 | [`ios/`](ios) | iPhone app: AVFoundation capture, VideoToolbox H.264 encoding, Bonjour + TCP server | Swift |
-| [`android/`](android) | Android app: CameraX capture, MediaCodec H.264 encoding, paired and encrypted Wi-Fi connection | Kotlin |
+| [`android/`](android) | Android app: CameraX capture, MediaCodec H.264 encoding, encrypted connection over Wi-Fi or a USB cable | Kotlin |
 | [`tools/receiver-probe/`](tools/receiver-probe) | The Windows receiver without a window, to test the Android app from a script | C++20 |
 | [`tools/phone-simulator/`](tools/phone-simulator) | Simulated iPhone that speaks the real protocol, so the desktop app can be developed without a phone | C++20 |
 | [`docs/`](docs) | Architecture, wire protocol and roadmap | Markdown |
@@ -60,7 +60,7 @@ cd android
 ./gradlew :core:test           # tests that need no phone
 ```
 
-On the computer, turn on ⋯ → **Android phones** → **Let Android phones connect over Wi-Fi**. More in [Android app](docs/android.md).
+Open Framebird on both and choose the computer on the phone; no approval is needed. A USB cable needs USB debugging. More in [Android app](docs/android.md).
 
 ## Documentation
 

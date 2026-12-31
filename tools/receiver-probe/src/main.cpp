@@ -1,7 +1,7 @@
 // framebird-receiver-probe: the desktop side of an Android connection, headless.
 //
 //   framebird-receiver-probe [--port 47391] [--loopback] [--mdns NAME] [--seconds N]
-//                            [--pair yes|no|never] [--start] [--height 720] [--fps 30] [--portrait]
+//                            [--pair yes|no|never] [--open] [--start] [--height 720] [--fps 30] [--portrait]
 //                            [--save-frame FILE.bmp] [--quiet]
 //
 // Reads commands from standard input, one per line: start, stop, front, back, video H F,
@@ -9,8 +9,8 @@
 // With --seconds it runs for that long and takes no commands.
 // Prints one event per line, "<event> key=value ...", for scripts to follow.
 //
-// --pair answers the pairing question on its own, so this is a test tool: it must never
-// be left running on a network. Pairings are kept in memory only.
+// --open lets phones in without pairing. --pair answers the pairing question on its own, so this
+// is a test tool: it must never be left running on a network. Pairings are kept in memory only.
 
 #include "platform/mdns_advertiser.h"
 #include "platform/strings.h"
@@ -54,6 +54,7 @@ struct Options {
     std::string mdns_name;
     int seconds = 0;
     std::optional<bool> pair = true;
+    bool open = false;
     bool start = false;
     VideoChoice video;
     std::string save_frame;
@@ -179,6 +180,7 @@ private:
         return link;
     }
     pairing::Fingerprint identity() override { return tls_.fingerprint(); }
+    bool confirms_new_phones() override { return !options_.open; }
     bool is_trusted(const pairing::Fingerprint& phone) override {
         std::scoped_lock lock(trust_mutex_);
         return trusted_.contains(phone);
@@ -322,6 +324,8 @@ int main(int argc, char** argv) {
         } else if (arg == "--pair" && has_value) {
             const std::string value = argv[++i];
             options.pair = value == "never" ? std::nullopt : std::optional(value == "yes");
+        } else if (arg == "--open") {
+            options.open = true;
         } else if (arg == "--start") {
             options.start = true;
         } else if (arg == "--height" && has_value) {

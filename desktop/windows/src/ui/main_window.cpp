@@ -24,7 +24,6 @@ using framebird::win::to_wide;
 
 namespace {
 
-constexpr wchar_t kWindowClass[] = L"FramebirdMainWindow";
 constexpr UINT kFrameReadyMessage = WM_APP + 2;
 constexpr UINT_PTR kNoticeTimer = 1;
 constexpr UINT kNoticeDurationMs = 6000;
@@ -48,6 +47,7 @@ constexpr UINT kCommandRestartNote = 4010;
 constexpr UINT kCommandPhoneApp = 4011;
 constexpr UINT kCommandAcceptPhones = 4012;
 constexpr UINT kCommandReceiverAddress = 4013;
+constexpr UINT kCommandConfirmNewPhones = 4014;
 constexpr UINT kForgetPhoneCommandBase = 5000;
 
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
@@ -72,9 +72,7 @@ Status status_of(const app::ViewState& view) {
 
 std::wstring device_label(const app::ViewState& view) {
     if (!view.current) {
-        const std::wstring noun = view.accepting_phones ? L"phone" : L"iPhone";
-        return view.devices.empty() ? std::format(L"No {} found", noun)
-                                    : view.accepting_phones ? L"Choose a phone" : L"Choose an iPhone";
+        return view.devices.empty() ? L"No phone found" : L"Choose a phone";
     }
     const std::wstring transport = view.current->transport == Transport::Usb ? L"USB" : L"Wi-Fi";
     return std::format(L"{} · {}", transport, to_wide(view.device_name));
@@ -194,11 +192,11 @@ bool MainWindow::create(HINSTANCE instance, int show_command) {
     wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_FRAMEBIRD));
     wc.hIconSm = wc.hIcon;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = kWindowClass;
+    wc.lpszClassName = kMainWindowClass;
     RegisterClassExW(&wc);
 
     const float scale = static_cast<float>(GetDpiForSystem()) / 96.0f;
-    window_ = CreateWindowExW(0, kWindowClass, L"Framebird", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+    window_ = CreateWindowExW(0, kMainWindowClass, L"Framebird", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                               static_cast<int>(theme::kDefaultWidth * scale),
                               static_cast<int>(theme::kDefaultHeight * scale), nullptr, nullptr, instance, this);
     if (!window_) {
@@ -414,8 +412,7 @@ void MainWindow::draw_preview(const D2D1_RECT_F& area) {
 }
 
 void MainWindow::draw_preview_message(const D2D1_RECT_F& area) {
-    const std::wstring noun = to_wide(view_.device_noun());
-    const std::wstring name = view_.device_name.empty() ? L"your " + noun : to_wide(view_.device_name);
+    const std::wstring name = view_.device_name.empty() ? L"your phone" : to_wide(view_.device_name);
     std::wstring headline;
     std::wstring body;
     wchar_t icon = theme::kIconPhone;
@@ -423,22 +420,25 @@ void MainWindow::draw_preview_message(const D2D1_RECT_F& area) {
 
     switch (view_.session) {
     case SessionState::Idle:
-        headline = L"Looking for your iPhone";
-        body = L"Open Framebird on your iPhone, then connect it with a USB cable or join the same Wi-Fi network.";
-        if (!view_.usb_available) {
-            body += L"\n\nUSB connections need the Apple Devices app from the Microsoft Store.";
+        if (view_.cable_needs_permission) {
+            headline = L"Allow this computer on your phone";
+            body = L"The phone is plugged in and asks “Allow USB debugging?”. Tap Allow there. Framebird uses this "
+                   L"only to reach its own app over the cable.";
+            icon_color = theme::kWarning;
+            break;
         }
+        headline = L"Looking for your phone";
+        body = L"Open Framebird on your phone, then connect it with a USB cable or join the same Wi-Fi network.";
         if (view_.accepting_phones) {
-            headline = L"Looking for your phone";
-            body += std::format(L"\n\nAndroid: open Framebird on the phone and choose this computer{}.",
-                                view_.receiver_address.empty()
-                                    ? std::wstring()
-                                    : std::format(L", or enter {}", to_wide(view_.receiver_address)));
+            body += L"\n\nA cable to an Android phone needs USB debugging turned on in the phone's developer options.";
+        }
+        if (!view_.usb_available) {
+            body += L"\n\nA cable to an iPhone needs the Apple Devices app from the Microsoft Store.";
         }
         break;
     case SessionState::Connecting:
         headline = std::format(L"Connecting to {}", name);
-        body = std::format(L"Keep Framebird open on your {}.", noun);
+        body = L"Keep Framebird open on your phone.";
         icon_color = theme::kWarning;
         break;
     case SessionState::Ready:
@@ -509,12 +509,11 @@ void MainWindow::draw_preview_overlays(const D2D1_RECT_F& area) {
     const ResolvedVideo resolved = view_.video_path().resolve(view_.video);
     float top = area.top + 20;
     if (view_.device_status && view_.device_status->thermal >= protocol::ThermalState::Serious) {
-        const std::wstring noun = view_.device_noun() == "iPhone" ? L"iPhone" : L"Phone";
         const auto streamed = streamed_mode(view_);
         const bool reduced = streamed && (streamed->height != resolved.mode.height || streamed->fps != resolved.mode.fps);
         const std::wstring warm =
-            reduced ? std::format(L"{} is warm · running at {}", noun, mode_text(*streamed))
-                    : std::format(L"{} is warm", noun);
+            reduced ? std::format(L"Phone is warm · running at {}", mode_text(*streamed))
+                    : L"Phone is warm";
         top = draw_pill(area, top, theme::kIconWarning, theme::kWarning, warm, Target::None) + 10;
     }
     if (const std::wstring warning = quality_warning(view_, resolved); !warning.empty()) {
@@ -590,7 +589,7 @@ void MainWindow::draw_bottom_bar(const D2D1_RECT_F& bar) {
         }
         x = draw_chip(x + 10, bar, 0, resolution_chip_label(view_, resolved, compact), true, Target::Resolution);
         x = draw_chip(x + 10, bar, 0, frame_rate_chip_label(view_, resolved, compact), true, Target::FrameRate);
-        // Always there while connected: with an outdated iPhone app the window says to update it.
+        // Always there while connected: with an outdated phone app the window says to update it.
         x = draw_chip(x + 10, bar, theme::kIconControls, L"", false, Target::Controls);
     }
     draw_chip(x + 10, bar, theme::kIconMore, L"", false, Target::More);
@@ -884,12 +883,14 @@ void MainWindow::show_more_menu() {
     }
     HMENU phones = CreatePopupMenu(); // destroyed together with the menu it's added to
     AppendMenuW(phones, MF_STRING | (view_.accepting_phones ? MF_CHECKED : 0), kCommandAcceptPhones,
-                L"Let Android phones connect over Wi-Fi");
+                L"Let Android phones connect");
+    AppendMenuW(phones, MF_STRING | (view_.confirms_new_phones ? MF_CHECKED : 0) | (view_.accepting_phones ? 0 : MF_GRAYED),
+                kCommandConfirmNewPhones, L"Ask before a new phone connects");
     if (!view_.receiver_address.empty()) {
         AppendMenuW(phones, MF_STRING | MF_GRAYED, kCommandReceiverAddress,
                     std::format(L"This computer: {}", to_wide(view_.receiver_address)).c_str());
     }
-    if (!view_.paired_phones.empty()) {
+    if (view_.confirms_new_phones && !view_.paired_phones.empty()) {
         AppendMenuW(phones, MF_SEPARATOR, 0, nullptr);
         for (size_t i = 0; i < view_.paired_phones.size(); ++i) {
             AppendMenuW(phones, MF_STRING, kForgetPhoneCommandBase + static_cast<UINT>(i),
@@ -909,6 +910,7 @@ void MainWindow::show_more_menu() {
     }
     switch (command) {
     case kCommandAcceptPhones: actions_.set_accept_phones(!view_.accepting_phones); break;
+    case kCommandConfirmNewPhones: actions_.set_confirm_new_phones(!view_.confirms_new_phones); break;
     case kCommandSetUpCamera: actions_.set_up_camera(); break;
     case kCommandCameraControls: activate(Target::Controls); break;
     case kCommandRenameCamera:

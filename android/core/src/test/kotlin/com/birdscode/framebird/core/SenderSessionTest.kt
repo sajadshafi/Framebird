@@ -224,7 +224,12 @@ class SenderSessionTest {
 
     private fun pairUntilCode(): Pair<FakeLink, String> {
         session.pair("Studio", address)
+        link().run {
+            assertFalse(next<Message.Attach>().pair)
+            say(Message.AttachReply(AttachStatus.NotPaired, "Studio PC", Blob.EMPTY))
+        }
         val link = link()
+        assertEquals(computerId, expectedByDialer) // the code has to come from the same computer
         val attach = link.next<Message.Attach>()
         assertTrue(attach.pair)
         val nonce = ByteArray(32) { 9 }
@@ -253,11 +258,26 @@ class SenderSessionTest {
         await("code") { it.pairingCode != null }
         link.say(Message.AttachReply(AttachStatus.Accepted, "Studio PC", Blob.EMPTY))
         assertEquals(Problem.PairingDeclined, await("refused") { it.phase == Phase.Failed }.problem)
-
-        session.pair("Studio", address)
-        link().say(Message.AttachReply(AttachStatus.Accepted, "Studio PC", Blob.EMPTY))
-        await("refused at once") { it.phase == Phase.Failed }
         assertTrue(saved.isEmpty())
+    }
+
+    @Test
+    fun `a computer that lets phones in needs no code and is recognised afterwards`() {
+        session.pair("Studio", ReceiverAddress.CABLE)
+        val link = link()
+        assertFalse(link.next<Message.Attach>().pair)
+        link.say(Message.AttachReply(AttachStatus.Accepted, "Studio\nPC", Blob.EMPTY))
+        link.say(Message.Hello(1, "Studio PC", "x"))
+        val status = await("ready") { it.phase == Phase.Ready }
+        assertNull(status.pairingCode)
+        assertTrue(status.overCable)
+        assertEquals("StudioPC", status.computerName)
+        assertEquals(PairedComputer(computerId, "StudioPC", ReceiverAddress.CABLE), saved.single())
+        assertTrue(camera.starts.isEmpty())
+
+        link.cut()
+        link().accept()
+        assertEquals(computerId, expectedByDialer)
     }
 
     @Test

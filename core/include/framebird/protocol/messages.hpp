@@ -280,7 +280,6 @@ std::optional<Message> decode(const Packet& packet);
 std::string_view to_string(MessageType type);
 std::string_view to_string(CameraPosition camera);
 std::string_view to_string(CameraControl control);
-// `phone` is what to call it in the sentence: "iPhone" or "phone".
-std::string to_string(ErrorCode code, std::string_view phone = "iPhone");
+std::string to_string(ErrorCode code);
 
 } // namespace framebird::protocol

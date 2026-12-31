@@ -17,6 +17,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,6 +78,18 @@ class ParsingTest {
         assertNull(Avc.parameterSets(bytes("00000001 6742c01f")))
         assertEquals(0, Avc.toAvcc(ByteArray(0)).size)
         assertEquals(0, Avc.toAvcc(bytes("000001")).size)
+    }
+
+    @Test
+    fun `AVCC reuses the buffer only when every start code has room for a length`() {
+        val plain = bytes("00000001 6588aa  00000001 419a")
+        assertSame(plain, Avc.toAvcc(plain))
+        assertEquals("000000036588aa" + "00000002419a", plain.toHex())
+        // A short and a long start code add up to the same size, but the lengths wouldn't fit in place.
+        val mixed = bytes("000001 6588aa  0000000001 419a")
+        assertEquals("000000036588aa" + "00000002419a", Avc.toAvcc(mixed).toHex())
+        val units = bytes("00000001 6742c01f 00000001 68ce 00000001 6588")
+        assertEquals(Avc.parameterSets(units), Avc.parameterSets(units, Avc.split(units)))
     }
 
     private val camera = CameraCapabilities(

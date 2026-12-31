@@ -28,6 +28,7 @@ class FakeDelegate : public ReceiverDelegate {
 public:
     std::set<pairing::Fingerprint> trusted;
     bool accepting = true;
+    bool confirms = true;
     std::optional<bool> user_answer = true;
     std::string shown_name;
     std::string shown_code;
@@ -36,6 +37,7 @@ public:
         return {std::make_unique<net::SocketStream>(std::move(socket)), kPhone};
     }
     pairing::Fingerprint identity() override { return kDesktop; }
+    bool confirms_new_phones() override { return confirms; }
     bool is_trusted(const pairing::Fingerprint& phone) override { return trusted.contains(phone); }
     void trust(const pairing::Fingerprint& phone, const std::string&) override { trusted.insert(phone); }
     bool can_accept(const std::string&) override { return accepting; }
@@ -159,6 +161,22 @@ TEST_CASE("receiver: an unknown phone is told to pair") {
     phone->send(attach_message());
     CHECK(receive<AttachReply>(*phone).status == AttachStatus::NotPaired);
     CHECK(delegate.attached_count() == 0);
+}
+
+TEST_CASE("receiver: an unknown phone is let in when the user needn't be asked") {
+    FakeDelegate delegate;
+    delegate.confirms = false;
+    Receiver receiver(options(), delegate);
+    receiver.start(0, net::BindScope::Loopback);
+
+    const auto phone = dial(receiver.port());
+    phone->send(attach_message());
+    const AttachReply reply = receive<AttachReply>(*phone);
+    CHECK(reply.status == AttachStatus::Accepted);
+    CHECK(reply.computer_name == "Test PC");
+    CHECK(delegate.wait_attached(1).transport == Transport::Usb); // it came from this computer
+    CHECK(delegate.trusted.empty());                              // asking again later starts from scratch
+    CHECK(delegate.shown_code.empty());
 }
 
 TEST_CASE("receiver: pairing shows both sides the same code and then attaches") {

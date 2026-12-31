@@ -21,6 +21,8 @@ data class CameraTraits(
 
 /** Translates between Android's camera units and the protocol's. */
 object CameraMath {
+    private const val PREVIEW_LONGEST = 1280 // as sharp as 720p video
+    private const val VIDEO_ASPECT = 16f / 9
     const val FRAME_MICROS = 33_333 // longer exposures would lower the frame rate
 
     fun controls(traits: CameraTraits): List<ControlRange> = buildList {
@@ -52,6 +54,26 @@ object CameraMath {
         // Done while drawing, so every camera has them.
         add(ControlRange(CameraControlId.Mirror, 0, 1, 1, 0))
         add(ControlRange(CameraControlId.Flip, 0, 1, 1, 0))
+    }
+
+    /** How large to draw the preview for a view of this size. The screen enlarges it at no cost. */
+    fun previewSize(width: Int, height: Int): Pair<Int, Int> {
+        val longest = maxOf(width, height)
+        if (longest <= PREVIEW_LONGEST) return width to height
+        val scale = PREVIEW_LONGEST.toDouble() / longest
+        return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
+    }
+
+    /**
+     * How much of a camera picture's width and height to keep for 16:9 video, or 9:16 if the
+     * picture is [portrait]. Not every camera delivers that shape, and filling the frame with
+     * another one would stretch it. [width] and [height] are the camera's, so of the long and short side.
+     */
+    fun videoCrop(width: Int, height: Int, portrait: Boolean): Pair<Float, Float> {
+        val aspect = maxOf(width, height).toFloat() / minOf(width, height)
+        val long = minOf(1f, VIDEO_ASPECT / aspect)
+        val short = minOf(1f, aspect / VIDEO_ASPECT)
+        return if (portrait) short to long else long to short
     }
 
     private fun bias(steps: Int, traits: CameraTraits) = (steps * traits.biasStep * 100).roundToInt()

@@ -260,6 +260,23 @@ void Socket::set_no_delay(bool enabled) {
     setsockopt(raw(handle_), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&value), sizeof(value));
 }
 
+bool Socket::peer_is_local() const {
+    sockaddr_storage storage{};
+    socklen_t length = sizeof(storage);
+    if (getpeername(raw(handle_), reinterpret_cast<sockaddr*>(&storage), &length) != 0) {
+        return false;
+    }
+    if (storage.ss_family == AF_INET) {
+        return ntohl(reinterpret_cast<const sockaddr_in&>(storage).sin_addr.s_addr) >> 24 == 127;
+    }
+    if (storage.ss_family != AF_INET6) {
+        return false;
+    }
+    const in6_addr& address = reinterpret_cast<const sockaddr_in6&>(storage).sin6_addr;
+    // The dual-stack listener reports 127.0.0.1 as ::ffff:127.0.0.1.
+    return IN6_IS_ADDR_LOOPBACK(&address) || (IN6_IS_ADDR_V4MAPPED(&address) && address.s6_addr[12] == 127);
+}
+
 void Socket::shutdown() {
     if (valid()) {
 #if defined(_WIN32)

@@ -3,6 +3,7 @@ add_library(framebird_core STATIC
     src/util/crypto.cpp
     src/util/log.cpp
     src/util/plist.cpp
+    src/net/adb.cpp
     src/net/socket.cpp
     src/net/usbmux.cpp
     src/protocol/packet.cpp

@@ -48,13 +48,15 @@ public:
     // The certificate fingerprint phones see for this computer.
     virtual pairing::Fingerprint identity() = 0;
 
+    // Whether to ask this computer's user before a phone they haven't paired connects.
+    virtual bool confirms_new_phones() = 0;
     virtual bool is_trusted(const pairing::Fingerprint& phone) = 0;
     virtual void trust(const pairing::Fingerprint& phone, const std::string& name) = 0;
     // Whether this phone may take the session now; false while another one streams.
     virtual bool can_accept(const std::string& endpoint_id) = 0;
     virtual std::unique_ptr<PairingPrompt> ask_to_pair(const std::string& phone_name, const std::string& code) = 0;
 
-    // A trusted phone has dialled in and waits for a session on `endpoint`.
+    // A phone has been let in and waits for a session on `endpoint`.
     virtual void on_attached(const DeviceEndpoint& endpoint) = 0;
 };
 
@@ -66,7 +68,7 @@ struct ReceiverOptions {
 };
 
 // Accepts phones that connect to the desktop, the reverse of the iPhone's
-// topology: authenticates them, runs first-time pairing, and keeps their
+// topology: authenticates them, runs pairing if the user wants to be asked, and keeps their
 // connection until a Session picks it up through `connector`. From there on both
 // topologies are the same protocol. See docs/protocol.md, "Receiver connections".
 class Receiver {

@@ -133,9 +133,10 @@ class AvcEncoder(
             codec.releaseOutputBuffer(index, false)
             if (data.isEmpty()) return@deliver
             // Some encoders repeat, or only ever send, the parameter sets in the stream itself.
-            announce(Avc.parameterSets(data))
+            val units = Avc.split(data)
+            announce(Avc.parameterSets(data, units))
             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) return@deliver
-            val picture = Avc.toAvcc(data)
+            val picture = Avc.toAvcc(data, units)
             if (picture.isEmpty() || announced == null) return@deliver
             val keyframe = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
             onFrame(Message.VideoFrame(info.presentationTimeUs, keyframe, Blob(picture)))

@@ -60,6 +60,10 @@ object CameraCatalog {
         }.map { ModeCapability(it.width, it.height, FPS) }
         if (modes.isEmpty()) return null
 
+        if(modes.isExposureCompensationSupported) {
+            val ability = camera[Traits.REQUEST_AVAILABLE_CAPABILITIES]
+        }
+
         val abilities = camera[Traits.REQUEST_AVAILABLE_CAPABILITIES]?.toList().orEmpty()
         val manual = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in abilities
         val focusModes = camera[Traits.CONTROL_AF_AVAILABLE_MODES]?.toList().orEmpty()

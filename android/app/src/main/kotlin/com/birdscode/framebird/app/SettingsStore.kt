@@ -39,8 +39,10 @@ class SettingsStore(context: Context) {
     /** Adds a computer, or moves it to the front with its current name and address. */
     suspend fun remember(computer: PairedComputer) {
         store.edit { preferences ->
-            val others = decode(preferences[COMPUTERS]).filter { it.fingerprint != computer.fingerprint }
-            preferences[COMPUTERS] = encode(listOf(computer) + others)
+            val (same, others) = decode(preferences[COMPUTERS]).partition { it.fingerprint == computer.fingerprint }
+            // The cable's address is always the same; the one on the network is worth keeping.
+            val address = if (computer.lastAddress.overCable) same.firstOrNull()?.lastAddress else null
+            preferences[COMPUTERS] = encode(listOf(computer.copy(lastAddress = address ?: computer.lastAddress)) + others)
         }
     }
 

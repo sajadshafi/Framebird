@@ -22,6 +22,8 @@
 
 - [x] Receiver connections: desktop listens, mutual TLS, pairing with a compared code, compatible with iPhones
 - [x] Android app: discovery, pairing, preview, H.264 streaming, controls, reconnect, foreground service, diagnostics
+- [x] USB cable through adb, and connecting without approval by default
+- [ ] USB without USB debugging (Android Open Accessory needs its own Windows driver)
 - [ ] Device matrix: one Pixel and two other brands, Android 10 to current (see [android.md](android.md))
 - [ ] Signing key, Play listing and Data safety form
 - [ ] Receiver in the macOS app

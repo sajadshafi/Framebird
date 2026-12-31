@@ -31,14 +31,14 @@ BEGIN
     END
 END
 
-IDD_CAMERA_NAME DIALOGEX 0, 0, 250, 86
+IDD_CAMERA_NAME DIALOGEX 0, 0, 250, 104
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Rename camera"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    LTEXT           "Teams, Meet, Zoom, OBS and other apps list the camera under this name.", -1, 10, 10, 230, 18
-    EDITTEXT        IDC_CAMERA_NAME_EDIT, 10, 32, 230, 14, ES_AUTOHSCROLL
-    PUSHBUTTON      "Use default", IDC_CAMERA_NAME_RESET, 10, 62, 60, 15
-    DEFPUSHBUTTON   "Save", IDOK, 134, 62, 50, 15
-    PUSHBUTTON      "Cancel", IDCANCEL, 190, 62, 50, 15
+    LTEXT           "Teams, Meet, Zoom, OBS and other apps list the camera under this name. After a change, choose the camera again in apps that already use it.", -1, 10, 10, 230, 34
+    EDITTEXT        IDC_CAMERA_NAME_EDIT, 10, 50, 230, 14, ES_AUTOHSCROLL
+    PUSHBUTTON      "Use default", IDC_CAMERA_NAME_RESET, 10, 80, 60, 15
+    DEFPUSHBUTTON   "Save", IDOK, 134, 80, 50, 15
+    PUSHBUTTON      "Cancel", IDCANCEL, 190, 80, 50, 15
 END

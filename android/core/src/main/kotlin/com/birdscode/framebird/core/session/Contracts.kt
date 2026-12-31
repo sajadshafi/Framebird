@@ -49,7 +49,7 @@ interface CaptureSink {
 interface Dialer {
     val phone: Fingerprint
 
-    /** [expected] is null only while pairing. */
+    /** [expected] is null for a computer this phone doesn't know yet. */
     fun dial(address: ReceiverAddress, expected: Fingerprint?): Dialed
 }
 
@@ -81,6 +81,8 @@ data class SessionStatus(
     val phase: Phase = Phase.Idle,
     val computerName: String? = null,
     val computer: Fingerprint? = null,
+    /** Connected through the USB cable rather than the network. */
+    val overCable: Boolean = false,
     /** While pairing: compare with the one on the computer. */
     val pairingCode: String? = null,
     /** This side agreed; waiting for the computer's user. */
@@ -97,7 +99,6 @@ data class SessionStatus(
     val reducedByHeat: Boolean = false,
     /** The network isn't keeping up with the active mode. */
     val slowNetwork: Boolean = false,
-    val framesPerSecond: Int = 0,
     val controls: Map<CameraPosition, List<ControlValue>> = emptyMap(),
     val problem: Problem? = null,
 ) {

@@ -53,6 +53,7 @@ import com.birdscode.framebird.core.protocol.Orientation
 import com.birdscode.framebird.core.session.Phase
 import com.birdscode.framebird.core.session.Problem
 import com.birdscode.framebird.core.session.SessionStatus
+import com.birdscode.framebird.core.video.CameraMath
 
 private enum class Sheet { None, Quality, Adjust, Settings, Address }
 
@@ -148,6 +149,13 @@ private fun CameraPreview(camera: CameraPosition, actions: Actions, modifier: Mo
     AndroidView(
         factory = { context ->
             SurfaceView(context).apply {
+                // Before the surface exists or changes, so it's created once, in the right size.
+                addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+                    if (right > left && bottom > top) {
+                        val (width, height) = CameraMath.previewSize(right - left, bottom - top)
+                        holder.setFixedSize(width, height)
+                    }
+                }
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(holder: SurfaceHolder) = Unit
                     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) =
@@ -187,7 +195,7 @@ private fun StatusRow(session: SessionStatus, openSettings: () -> Unit) {
             if (mode != null) {
                 Text(stringResource(R.string.active_mode, mode.height, mode.fps), color = Brand.TextSecondary)
             } else if (session.phase == Phase.Ready) {
-                Text(stringResource(R.string.over_wifi), color = Brand.TextSecondary)
+                Text(stringResource(if (session.overCable) R.string.over_cable else R.string.over_wifi), color = Brand.TextSecondary)
             }
         }
         TextButton(openSettings) { Text(stringResource(R.string.settings)) }

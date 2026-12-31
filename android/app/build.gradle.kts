@@ -57,6 +57,14 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        localeFilters += "en" // the app's only language; libraries bring dozens
+    }
+
+    packaging {
+        resources.excludes += listOf("kotlin/**", "META-INF/*.version", "META-INF/**/*.kotlin_module", "DebugProbesKt.bin")
+    }
+
     lint {
         warningsAsErrors = true
         // New library and SDK versions are adopted deliberately, not when lint hears of them.

@@ -4,9 +4,9 @@
 
     <!-- Welcome -->
     <string name="welcome_title">Your phone, as your computer’s camera</string>
-    <string name="welcome_body">Framebird sends this phone’s camera to a computer you choose, over your own Wi-Fi.</string>
+    <string name="welcome_body">Framebird sends this phone’s camera to a computer you choose, over your own Wi-Fi or a USB cable.</string>
     <string name="welcome_privacy">Video goes straight to that computer, encrypted. There’s no account, no cloud, and nothing is recorded.</string>
-    <string name="welcome_steps">1. Open Framebird on your computer.\n2. In its ⋯ menu, turn on Android phones → Let Android phones connect over Wi-Fi.\n3. Choose the computer here.</string>
+    <string name="welcome_steps">1. Open Framebird on your computer.\n2. Join the same Wi-Fi with this phone.\n3. Choose the computer here.\n\nFor a USB cable, turn on USB debugging in the phone’s developer options.</string>
     <string name="allow_camera">Allow camera</string>
     <string name="continue_without">Not now</string>
 
@@ -27,6 +27,7 @@
     <string name="your_computer">your computer</string>
     <string name="active_mode">%1$dp · %2$d fps</string>
     <string name="over_wifi">Wi-Fi, encrypted</string>
+    <string name="over_cable">USB cable, encrypted</string>
 
     <!-- Main -->
     <string name="start">Start camera</string>
@@ -45,21 +46,23 @@
     <string name="turn_sideways">Turn the phone sideways: the computer gets a landscape picture. For portrait, open Quality.</string>
     <string name="turn_upright">Hold the phone upright: the computer gets a portrait picture. For landscape, open Quality.</string>
     <string name="warm">The phone is warm, so the picture is lighter for now.</string>
-    <string name="slow_network">The Wi-Fi or the computer isn’t keeping up with this quality.</string>
+    <string name="slow_network">The connection or the computer isn’t keeping up with this quality.</string>
     <string name="use_auto">Use Auto</string>
     <string name="unsupported">This phone’s camera or video encoder doesn’t offer what Framebird needs: 720p at 30 frames a second.</string>
 
     <!-- Computers -->
     <string name="choose_computer">Choose a computer</string>
     <string name="computers">Computers</string>
-    <string name="no_computers">Nothing found yet. Check that Framebird is open on the computer, that Android phones are allowed in its ⋯ menu, and that both are on the same Wi-Fi.</string>
-    <string name="paired">Paired</string>
-    <string name="tap_to_pair">Tap to pair</string>
+    <string name="no_computers">Nothing found yet. Check that Framebird is open on the computer and that both are on the same Wi-Fi. A USB cable works too, with USB debugging turned on in the phone’s developer options.</string>
+    <string name="paired">Used before</string>
+    <string name="tap_to_connect">Tap to connect</string>
+    <string name="usb_cable">USB cable</string>
+    <string name="computer_on_cable">Computer on the USB cable</string>
     <string name="needs_update">Needs another version of Framebird</string>
     <string name="connect">Connect</string>
     <string name="forget">Forget</string>
     <string name="forget_named">Forget %1$s</string>
-    <string name="no_paired">No paired computers yet.</string>
+    <string name="no_paired">No computers yet.</string>
     <string name="enter_address">Enter address</string>
     <string name="address_help">The computer shows its address in the ⋯ menu, under Android phones.</string>
     <string name="address_label">Address, like 192.168.1.20</string>
@@ -78,8 +81,8 @@
     <string name="not_now">Not now</string>
 
     <!-- Problems -->
-    <string name="problem_unreachable">Can’t reach %1$s. Check that Framebird is open there and that both are on the same Wi-Fi.</string>
-    <string name="problem_not_paired">%1$s no longer knows this phone. Pair them again.</string>
+    <string name="problem_unreachable">Can’t reach %1$s. Check that Framebird is open there and that both are on the same Wi-Fi or connected with a cable.</string>
+    <string name="problem_not_paired">%1$s asks before it lets a phone in. Pair them and compare the codes.</string>
     <string name="problem_declined">Pairing wasn’t completed. Try again and compare the codes on both screens.</string>
     <string name="problem_pairing_busy">%1$s can’t pair right now. Wait a few seconds and try again.</string>
     <string name="problem_busy">%1$s is using another phone. Stop it there first.</string>
@@ -89,7 +92,7 @@
     <string name="problem_camera">The camera isn’t available. Another app may be using it.</string>
     <string name="problem_encoder">The phone couldn’t encode this quality. Try a lighter one.</string>
     <string name="try_again">Try again</string>
-    <string name="pair_again">Pair again</string>
+    <string name="pair_again">Pair</string>
 
     <!-- Quality -->
     <string name="resolution">Resolution</string>
@@ -123,7 +126,7 @@
     <!-- Settings -->
     <string name="keep_screen_on">Keep the screen on while sending</string>
     <string name="privacy">Privacy</string>
-    <string name="privacy_body">Video goes only to the computer you paired, encrypted, over your local network. Framebird has no account and no server, records nothing, and collects no analytics. The phone keeps the names and addresses of paired computers until you forget them.</string>
+    <string name="privacy_body">Video goes only to the computer you chose, encrypted, over your local network or USB cable. Framebird has no account and no server, records nothing, and collects no analytics. The phone keeps the names and addresses of those computers until you forget them.</string>
     <string name="privacy_policy">Privacy policy</string>
     <string name="help">Help</string>
     <string name="diagnostics">Diagnostics</string>

@@ -5,7 +5,7 @@ set(FRAMEBIRD_VERSION "0.1.0" CACHE STRING "Framebird version (major.minor.patch
 
 project(Framebird
     VERSION ${FRAMEBIRD_VERSION}
-    DESCRIPTION "Your iPhone camera, ready on your computer."
+    DESCRIPTION "Your phone's camera, ready on your computer."
     LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)

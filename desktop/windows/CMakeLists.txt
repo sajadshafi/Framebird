@@ -3,6 +3,7 @@ configure_file(resources/version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/vers
 add_executable(Framebird WIN32
     src/main.cpp
     src/app/application.cpp
+    src/app/cable_link.cpp
     src/app/device_directory.cpp
     src/app/phone_receiver.cpp
     src/app/settings.cpp
@@ -36,7 +37,7 @@ target_include_directories(Framebird PRIVATE
 target_link_libraries(Framebird PRIVATE
     framebird::core
     d2d1 dwrite dwmapi dnsapi comctl32
-    mfplat mfuuid wmcodecdspuuid
+    mf mfplat mfuuid wmcodecdspuuid
     ole32 shell32 advapi32 avrt
     crypt32 ncrypt secur32 iphlpapi
 )

@@ -14,6 +14,8 @@
 
 namespace framebird::ui {
 
+inline constexpr wchar_t kMainWindowClass[] = L"FramebirdMainWindow";
+
 // The single compact Framebird window: header with status, a large preview and
 // a bottom bar with the connection, camera, resolution, frame rate and start/stop
 // controls. Detailed camera adjustments live in the secondary CameraControlsPanel.

@@ -12,6 +12,7 @@
 #include <knownfolders.h>
 #include <mfapi.h>
 #include <mferror.h>
+#include <mfidl.h>
 #include <mfvirtualcamera.h>
 #include <sddl.h>
 #include <shellapi.h>
@@ -23,6 +24,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <string_view>
 #include <vector>
 
 namespace framebird::vcam {
@@ -95,6 +97,31 @@ void remove_device(CreateVirtualCameraFn create, const std::wstring& name) {
     if (FAILED(hr)) {
         log_warning("could not remove the virtual camera (hr=0x{:08X})", static_cast<unsigned long>(hr));
     }
+}
+
+// Whether Windows lists the camera, whoever published it.
+bool device_exists(const std::wstring& name) {
+    ComPtr<IMFAttributes> filter;
+    IMFActivate** devices = nullptr;
+    UINT32 count = 0;
+    if (FAILED(MFCreateAttributes(&filter, 1)) ||
+        FAILED(filter->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID)) ||
+        FAILED(MFEnumDeviceSources(filter.Get(), &devices, &count))) {
+        return false;
+    }
+    bool found = false;
+    for (UINT32 i = 0; i < count; ++i) {
+        wchar_t* listed = nullptr;
+        UINT32 length = 0;
+        if (SUCCEEDED(devices[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &listed, &length))) {
+            // Windows appends its own "(Windows Virtual Camera)".
+            found = found || std::wstring_view(listed, length).starts_with(name + L" (");
+            CoTaskMemFree(listed);
+        }
+        devices[i]->Release();
+    }
+    CoTaskMemFree(devices);
+    return found;
 }
 
 fs::path executable_path() {
@@ -298,6 +325,11 @@ void VirtualCamera::run(std::stop_token stop) {
                 hr = camera->Start(nullptr);
             }
             if (hr != MF_E_INVALIDREQUEST) {
+                break;
+            }
+            if (device_exists(name)) {
+                hr = S_FALSE; // another Framebird holds it; apps can use it all the same
+                camera.Reset();
                 break;
             }
             log_info("the camera service isn't ready yet (attempt {} of {})", attempt + 1, kPublishAttempts);

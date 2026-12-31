@@ -1,6 +1,7 @@
 package com.birdscode.framebird.core.transport
 
 import com.birdscode.framebird.core.pairing.Fingerprint
+import com.birdscode.framebird.core.protocol.Wire
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -14,7 +15,14 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
 
-data class ReceiverAddress(val host: String, val port: Int)
+data class ReceiverAddress(val host: String, val port: Int) {
+    /** Through the USB cable: a port on the phone itself that leads to the computer. */
+    val overCable: Boolean get() = host == CABLE.host
+
+    companion object {
+        val CABLE = ReceiverAddress("127.0.0.1", Wire.RECEIVER_PORT)
+    }
+}
 
 /** This phone's self-signed certificate and its key. */
 class DeviceIdentity(val key: PrivateKey, val certificate: X509Certificate) {
@@ -42,12 +50,12 @@ class SecureConnection(private val tls: SSLSocket, private val tcp: Socket, val 
 
 /**
  * Opens TLS connections to receivers. There is no certificate authority on a home network:
- * a paired computer must present exactly the certificate it had when pairing, and an
- * unknown one is only accepted for pairing, where the user compares codes derived from it.
+ * a known computer must present exactly the certificate it had the first time. An unknown one
+ * is accepted because the user chose it, and recognised by its certificate from then on.
  */
 class TlsConnector(private val identity: DeviceIdentity) {
 
-    /** Blocking. [expected] is null only while pairing. */
+    /** Blocking. [expected] is null for a computer this phone doesn't know yet. */
     fun connect(address: ReceiverAddress, expected: Fingerprint?): SecureConnection {
         val tcp = Socket()
         try {

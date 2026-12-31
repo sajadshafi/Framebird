@@ -7,6 +7,7 @@ import android.opengl.Matrix
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Surface
+import com.birdscode.framebird.core.video.CameraMath
 import com.birdscode.framebird.core.video.FrameLimiter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -48,6 +49,7 @@ class CameraRenderer(private val log: (String) -> Unit) {
 
     /** A surface for the camera to draw on. Only the newest one is shown and encoded. GL thread only (see [executor]). */
     inner class Input(width: Int, height: Int, internal val portraitWhenNatural: Boolean) {
+        internal val crop = CameraMath.videoCrop(width, height, portraitWhenNatural)
         internal val textureId = program.newTexture()
         internal val texture = SurfaceTexture(textureId)
         val surface = Surface(texture)
@@ -106,7 +108,7 @@ class CameraRenderer(private val log: (String) -> Unit) {
             if (target.accept() && target.limiter.accept(texture.timestamp)) {
                 val drawn = window.draw(texture.timestamp) {
                     GLES20.glViewport(0, 0, target.width, target.height)
-                    program.draw(input.textureId, matrix, encoderFraming)
+                    program.draw(input, matrix, encoderFraming)
                 }
                 if (!drawn) encoder = null.also { window.release() }
             }
@@ -118,7 +120,7 @@ class CameraRenderer(private val log: (String) -> Unit) {
                 GLES20.glClearColor(0f, 0f, 0f, 1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                 fit(window.width, window.height, portrait = input.portraitWhenNatural == (framing.rotation % 180 == 0))
-                program.draw(input.textureId, matrix, framing)
+                program.draw(input, matrix, framing)
             }
             if (!drawn) preview = null.also { window.release() }
         }
@@ -168,14 +170,15 @@ class CameraRenderer(private val log: (String) -> Unit) {
 
         fun deleteTexture(texture: Int) = GLES20.glDeleteTextures(1, intArrayOf(texture), 0)
 
-        fun draw(texture: Int, camera: FloatArray, framing: Framing) {
+        fun draw(input: Input, camera: FloatArray, framing: Framing) {
             GLES20.glUseProgram(id)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(OES, texture)
-            // Output position → natural position → camera buffer. Mirroring and flipping come
-            // first, so they mean left-right and up-down on the finished picture.
+            GLES20.glBindTexture(OES, input.textureId)
+            // Output position → natural position → its 16:9 middle → camera buffer. Mirroring and
+            // flipping come first, so they mean left-right and up-down on the finished picture.
             Matrix.setIdentityM(framed, 0)
             Matrix.translateM(framed, 0, 0.5f, 0.5f, 0f)
+            Matrix.scaleM(framed, 0, input.crop.first, input.crop.second, 1f)
             Matrix.rotateM(framed, 0, framing.rotation.toFloat(), 0f, 0f, 1f)
             Matrix.scaleM(framed, 0, if (framing.mirror) -1f else 1f, if (framing.flip) -1f else 1f, 1f)
             Matrix.translateM(framed, 0, -0.5f, -0.5f, 0f)
@@ -218,7 +221,11 @@ class CameraRenderer(private val log: (String) -> Unit) {
                 }"""
             const val FRAGMENT = """
                 #extension GL_OES_EGL_image_external : require
+                #ifdef GL_FRAGMENT_PRECISION_HIGH
+                precision highp float; // mediump can't address every pixel of a 1080p picture
+                #else
                 precision mediump float;
+                #endif
                 uniform samplerExternalOES camera;
                 varying vec2 at;
                 void main() { gl_FragColor = texture2D(camera, at); }"""

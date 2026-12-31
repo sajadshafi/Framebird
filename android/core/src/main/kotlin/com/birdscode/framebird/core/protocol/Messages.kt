@@ -132,12 +132,21 @@ sealed interface Message {
 object MessageCodec {
     private const val CODEC_H264 = 1
     private const val KEYFRAME = 0x01
+    private const val VIDEO_HEADER = 9 // timestamp and flags
     private const val REQUEST_STREAMING = 0x01
     private const val REQUEST_CAMERA = 0x02
     private const val REQUEST_VIDEO = 0x04
 
     /** The whole packet, header included. */
     fun encode(message: Message): ByteArray {
+        if (message is Message.VideoFrame) {
+            // Many a second and large, so written straight into the packet.
+            val length = VIDEO_HEADER + message.avcc.bytes.size
+            return ByteWriter(Wire.HEADER_SIZE + length).also {
+                PacketHeader(typeOf(message), length).write(it)
+                it.payload(message)
+            }.toByteArray()
+        }
         val payload = ByteWriter().also { it.payload(message) }.toByteArray()
         return PacketHeader(typeOf(message), payload.size).encode() + payload
     }

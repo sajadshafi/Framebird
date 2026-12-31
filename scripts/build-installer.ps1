@@ -3,6 +3,7 @@
     Builds the standalone Windows installer (Framebird-Setup-<version>-x64.exe).
 .DESCRIPTION
     Needs Inno Setup 6: winget install --id JRSoftware.InnoSetup -e --scope user
+    Also needs the Android SDK's platform-tools (see copy-adb.ps1).
     The installer is unsigned unless signed separately, so Windows SmartScreen warns about it.
 .EXAMPLE
     ./scripts/build-installer.ps1 -Version 0.2.0
@@ -33,6 +34,7 @@ try {
     foreach ($file in 'Framebird.exe', 'FramebirdCamera.dll') {
         if (-not (Test-Path (Join-Path $bin $file))) { throw "$file is missing from $bin." }
     }
+    & (Join-Path $PSScriptRoot 'copy-adb.ps1') -Destination (Join-Path $bin 'adb')
     New-Item -ItemType Directory -Force $OutDir | Out-Null
     $out = (Resolve-Path $OutDir).Path
 

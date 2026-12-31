@@ -5,6 +5,7 @@ import android.os.Build
 import android.provider.Settings.Global
 import android.view.Surface
 import com.birdscode.framebird.BuildConfig
+import com.birdscode.framebird.R
 import com.birdscode.framebird.camera.CameraEngine
 import com.birdscode.framebird.core.discovery.ReceiverRecord
 import com.birdscode.framebird.core.pairing.Fingerprint
@@ -21,6 +22,7 @@ import com.birdscode.framebird.core.session.SenderSession
 import com.birdscode.framebird.core.session.SessionStatus
 import com.birdscode.framebird.core.transport.ReceiverAddress
 import com.birdscode.framebird.diagnostics.Diagnostics
+import com.birdscode.framebird.net.CableProbe
 import com.birdscode.framebird.net.KeystoreDialer
 import com.birdscode.framebird.net.ReceiverBrowser
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class Hardware { Checking, Ready, Unsupported }
 
@@ -58,16 +61,23 @@ class AppController(private val context: Context) {
     private val store = SettingsStore(context)
     private val browser = ReceiverBrowser(context, diagnostics::add)
     private val monitor = DeviceMonitor(context)
+    private val dialer = KeystoreDialer()
+    private val cable = CableProbe(context, scope, dialer, context.getString(R.string.computer_on_cable))
     private val hardware = MutableStateFlow(Hardware.Checking)
 
     private val engine = CameraEngine(context, onPreviewState = { session.onCameraState(it) }, log = diagnostics::add)
     private val session: SenderSession = SenderSession(
-        scope, KeystoreDialer(), engine, PhoneDescription(phoneName(), Build.MODEL, BuildConfig.VERSION_NAME),
+        scope, dialer, engine, PhoneDescription(phoneName(), Build.MODEL, BuildConfig.VERSION_NAME),
         onPaired = store::remember, log = diagnostics::add,
     )
 
+    /** Every computer in reach, once: the cable is faster than the network. */
+    private val found: StateFlow<List<ReceiverRecord>> = combine(cable.found, browser.found) { wired, others ->
+        listOfNotNull(wired) + others.filter { it.advertisedId != wired?.advertisedId }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
     val state: StateFlow<AppState> = combine(
-        store.settings, session.status, browser.found, hardware, engine.heldCorrectly,
+        store.settings, session.status, found, hardware, engine.heldCorrectly,
     ) { settings, status, found, hardware, held ->
         AppState(true, hardware, settings, status, found, engine.capabilities, held)
     }.stateIn(scope, SharingStarted.Eagerly, AppState())
@@ -85,6 +95,7 @@ class AppController(private val context: Context) {
                 false
             }
             hardware.value = if (usable) Hardware.Ready else Hardware.Unsupported
+            updateSearch()
         }
         scope.launch {
             while (true) {
@@ -102,6 +113,7 @@ class AppController(private val context: Context) {
             session.status.map { Triple(it.active, it.reducedByHeat, it.slowNetwork) }.distinctUntilChanged()
                 .collect { (mode, heat, slow) -> diagnostics.add("video $mode heat=$heat slow=$slow") }
         }
+        scope.launch { cable.found.collect(::onCable) }
         scope.launch {
             browser.found.collect { found ->
                 // A computer we gave up on is back.
@@ -123,6 +135,8 @@ class AppController(private val context: Context) {
         updateSearch()
         scope.launch {
             state.first { it.loaded && it.hardware != Hardware.Checking }
+            // Give a plugged-in computer the chance to answer first.
+            if (cable.possible) withTimeoutOrNull(CABLE_MILLIS) { cable.found.first { it != null } }
             if (session.status.value.phase in listOf(Phase.Idle, Phase.Failed) && !userDisconnected) connectLast()
         }
     }
@@ -139,7 +153,11 @@ class AppController(private val context: Context) {
     }
 
     private fun updateSearch() {
-        val phase = session.status.value.phase
+        val status = session.status.value
+        val phase = status.phase
+        val able = hardware.value == Hardware.Ready && engine.permitted()
+        // Also while connected over the network, to move to the cable when it's plugged in.
+        if (visible && able && !status.sending && !(status.connected && status.overCable)) cable.start() else cable.stop()
         // While connected, the network belongs to the video.
         if (visible && phase != Phase.Ready && phase != Phase.Streaming) browser.start() else browser.stop()
     }
@@ -147,13 +165,29 @@ class AppController(private val context: Context) {
     fun setPreview(surface: Surface) = engine.setPreview(surface)
     fun clearPreview() = engine.clearPreview()
     fun setDisplayRotation(rotation: Int) = engine.setPreviewOrientation(rotation, session.status.value.video.orientation)
-    fun onPermissionChanged() = engine.onPermissionChanged()
+    fun onPermissionChanged() {
+        engine.onPermissionChanged()
+        updateSearch()
+    }
 
     // ---- Computers ---------------------------------------------------------------------
 
     private fun lastComputer(): PairedComputer? = state.value.settings.computers.firstOrNull()
 
     private fun ReceiverRecord.isSame(computer: PairedComputer) = advertisedId == computer.fingerprint.advertisedId
+
+    private fun addressOf(computer: PairedComputer) = found.value.find { it.isSame(computer) }?.address ?: computer.lastAddress
+
+    /** Plugging in the cable is asking to connect. The camera still waits for Start. */
+    private fun onCable(record: ReceiverRecord?) {
+        if (record == null) {
+            if (cable.running) userDisconnected = false // unplugged; the next time counts again
+            return
+        }
+        val status = session.status.value
+        val free = status.phase in listOf(Phase.Idle, Phase.Connecting, Phase.Failed, Phase.Ready) && !status.sending
+        if (free && !userDisconnected) connect(record)
+    }
 
     private fun connectLast() {
         lastComputer()?.let(::connect)
@@ -162,13 +196,10 @@ class AppController(private val context: Context) {
     fun connect(computer: PairedComputer) {
         userDisconnected = false
         scope.launch {
-            val now = browser.found.value.find { it.isSame(computer) }?.address ?: computer.lastAddress
-            store.remember(computer.copy(lastAddress = now))
+            store.remember(computer.copy(lastAddress = addressOf(computer)))
         }
-        session.connect(computer) {
-            // It may have a new address since, so look again at every attempt.
-            browser.found.value.find { it.isSame(computer) }?.address ?: computer.lastAddress
-        }
+        // It may have a new address since, so look again at every attempt.
+        session.connect(computer) { addressOf(computer) }
     }
 
     fun connect(record: ReceiverRecord) {
@@ -184,7 +215,7 @@ class AppController(private val context: Context) {
     }
 
     /** Pairs again with a computer that no longer knows this phone. */
-    fun pairAgain(computer: PairedComputer) = pair(computer.name, computer.lastAddress)
+    fun pairAgain(computer: PairedComputer) = pair(computer.name, addressOf(computer))
 
     fun confirmPairing(matches: Boolean) = session.confirmPairing(matches)
 
@@ -242,5 +273,6 @@ class AppController(private val context: Context) {
     private companion object {
         const val STATUS_MILLIS = 2_000L
         const val LEAVE_MILLIS = 1_500L
+        const val CABLE_MILLIS = 800L
     }
 }

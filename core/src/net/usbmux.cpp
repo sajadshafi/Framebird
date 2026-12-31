@@ -122,7 +122,7 @@ net::Socket connect(uint32_t device_id, uint16_t port) {
     const plist::Dict response = receive_response(socket);
     const auto* result = plist::find_integer(response, "Number");
     if (!result || *result != 0) {
-        throw net::NetError(std::format("iPhone refused the USB connection (code {})", result ? *result : -1));
+        throw net::NetError(std::format("The phone refused the USB connection (code {})", result ? *result : -1));
     }
     socket.set_no_delay(true);
     return socket;

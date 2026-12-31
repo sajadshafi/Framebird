@@ -30,7 +30,7 @@ The diagram shows the iPhone. An Android phone replaces the left side and dials 
 These follow directly from the product principles.
 
 - **The iPhone is the server.** It listens on TCP port `47390` and advertises `_framebird._tcp` over Bonjour. USB uses the same listener: the desktop asks Apple's `usbmuxd` to tunnel a TCP connection to that port on the device. One code path covers both transports.
-- **Android phones dial in.** The desktop optionally listens on `47391` and advertises `_framebird-rx._tcp`. A `Receiver` authenticates and pairs phones, then hands the open connection to the same `Session` the iPhone uses. Only the first seconds of a connection differ.
+- **Android phones dial in.** The desktop listens on `47391` and advertises `_framebird-rx._tcp`. A `Receiver` authenticates phones, pairs them if the user wants to be asked, then hands the open connection to the same `Session` the iPhone uses. Only the first seconds of a connection differ.
 - **An Android camera starts only with its user's agreement.** The desktop can ask; the phone decides.
 - **Encode once, on the phone.** The phone sends H.264 encoded by VideoToolbox in hardware. The desktop never re-encodes. It decodes once and fans the decoded frame out to every sink.
 - **One connection, one stream.** A session carries control messages and video on the same socket. TCP gives ordering and back-pressure; the phone drops frames rather than queueing when the socket is slow.
@@ -51,6 +51,7 @@ These follow directly from the product principles.
 | `protocol/packet`, `protocol/messages` | Framing and typed messages, `std::variant` based |
 | `protocol/channel` | Thread-safe send and single-reader receive of whole messages over a socket |
 | `session/session` | Desktop connection lifecycle: handshake, heartbeat, reconnect with backoff, commands |
+| `net/adb` | Client for the adb server: list Android phones on a cable and let them reach a port on this computer |
 | `session/receiver`, `session/pairing` | Phones that dial in: accept, authenticate through a platform `ReceiverDelegate`, pair, and hand the link to a `Session` |
 | `util/crypto` | SHA-256 and random bytes from the operating system |
 | `session/quality` | `VideoPath`: which resolution and frame-rate combinations the phone, the connection and the desktop output all sustain, how `Auto` resolves, and why a combination is unavailable. Presets for older phones |
@@ -67,7 +68,7 @@ These follow directly from the product principles.
 
 | Folder | Contents |
 | --- | --- |
-| `app/` | `Application` (composition root), `DeviceDirectory`, `PhoneReceiver` and `TrustedPhones` (Android), `UiDispatcher` |
+| `app/` | `Application` (composition root), `DeviceDirectory`, `PhoneReceiver`, `CableLink` and `TrustedPhones` (Android), `UiDispatcher` |
 | `ui/` | `MainWindow`, Direct2D/DirectWrite drawing, theme tokens and layout |
 | `video/` | `H264Decoder` (Media Foundation MFT), `FrameConverter` (NV12 → BGRA), `VideoPipeline`, `FrameStore` |
 | `platform/` | `MdnsBrowser` (Win10+ `DnsServiceBrowse`), `MdnsAdvertiser`, `TlsServer` (Schannel, key in CNG), COM and HRESULT helpers |
@@ -138,4 +139,4 @@ A CoreMedia I/O Camera Extension embedded in the app, fed through its sink strea
 
 ## Privacy
 
-Video only travels over the link the user chose: the USB cable or the local network. Nothing is sent to a server, and no account is required. Android connections are encrypted and paired; the iPhone's Wi-Fi link is neither yet (see [protocol.md](protocol.md#what-this-protects-and-what-it-doesnt)). The desktop app shows exactly which device it is connected to and has a one-click stop.
+Video only travels over the link the user chose: the USB cable or the local network. Nothing is sent to a server, and no account is required. Android connections are encrypted, and the phone recognises its computers; any phone on the network may connect unless the user wants to be asked; the iPhone's Wi-Fi link is neither yet (see [protocol.md](protocol.md#what-this-protects-and-what-it-doesnt)). The desktop app shows exactly which device it is connected to and has a one-click stop.

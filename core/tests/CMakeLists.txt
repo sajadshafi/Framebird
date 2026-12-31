@@ -7,6 +7,7 @@ add_executable(framebird_core_tests
     session_tests.cpp
     golden_tests.cpp
     receiver_tests.cpp
+    adb_tests.cpp
 )
 target_link_libraries(framebird_core_tests PRIVATE framebird::core)
 framebird_configure_target(framebird_core_tests)

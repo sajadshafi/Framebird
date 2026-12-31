@@ -33,15 +33,33 @@ object Avc {
         return data.size
     }
 
-    /** One access unit as AVCC. Parameter sets travel in StreamFormat, so they're left out. */
-    fun toAvcc(annexB: ByteArray): ByteArray {
-        val units = split(annexB).filter { type(annexB, it) !in setOf(NAL_SPS, NAL_PPS, NAL_AUD) }
+    /**
+     * One access unit as AVCC. Parameter sets travel in StreamFormat, so they're left out.
+     * Usually reuses [annexB] itself, which is therefore no longer valid afterwards.
+     */
+    fun toAvcc(annexB: ByteArray, all: List<Unit> = split(annexB)): ByteArray {
+        val units = all.filter { type(annexB, it).let { type -> type != NAL_SPS && type != NAL_PPS && type != NAL_AUD } }
+        if (fitsInPlace(units, annexB.size)) {
+            val out = ByteBuffer.wrap(annexB)
+            for (unit in units) out.putInt(unit.start - 4, unit.end - unit.start)
+            return annexB
+        }
         val out = ByteBuffer.allocate(units.sumOf { 4 + it.end - it.start })
         for (unit in units) {
             out.putInt(unit.end - unit.start)
             out.put(annexB, unit.start, unit.end - unit.start)
         }
         return out.array()
+    }
+
+    /** Nothing to leave out, and every start code is 4 bytes, just as long as the length that replaces it. */
+    private fun fitsInPlace(units: List<Unit>, size: Int): Boolean {
+        var end = 0
+        for (unit in units) {
+            if (unit.start != end + 4) return false
+            end = unit.end
+        }
+        return end == size
     }
 
     class ParameterSets(val sps: ByteArray, val pps: ByteArray) {
@@ -56,15 +74,21 @@ object Avc {
         var sps: ByteArray? = null
         var pps: ByteArray? = null
         for (data in config) {
-            for (unit in split(data)) {
-                when (type(data, unit)) {
-                    NAL_SPS -> sps = data.copyOfRange(unit.start, unit.end)
-                    NAL_PPS -> pps = data.copyOfRange(unit.start, unit.end)
-                }
-            }
+            val found = split(data)
+            find(data, found, NAL_SPS)?.let { sps = it }
+            find(data, found, NAL_PPS)?.let { pps = it }
         }
-        return if (sps != null && pps != null) ParameterSets(sps, pps) else null
+        return sets(sps, pps)
     }
+
+    /** The same for one buffer that has been [split] already. */
+    fun parameterSets(data: ByteArray, units: List<Unit>): ParameterSets? =
+        sets(find(data, units, NAL_SPS), find(data, units, NAL_PPS))
+
+    private fun find(data: ByteArray, units: List<Unit>, type: Int): ByteArray? =
+        units.findLast { type(data, it) == type }?.let { data.copyOfRange(it.start, it.end) }
+
+    private fun sets(sps: ByteArray?, pps: ByteArray?) = if (sps != null && pps != null) ParameterSets(sps, pps) else null
 
     private fun type(data: ByteArray, unit: Unit): Int = data[unit.start].toInt() and 0x1F
 }

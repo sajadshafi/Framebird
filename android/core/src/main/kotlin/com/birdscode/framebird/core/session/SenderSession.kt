@@ -87,7 +87,10 @@ class SenderSession(
     fun connect(computer: PairedComputer, address: () -> ReceiverAddress = { computer.lastAddress }) =
         begin(Run(computer.fingerprint, computer.name, address))
 
-    /** Connects to a new computer; the user then compares [SessionStatus.pairingCode]. */
+    /**
+     * Connects to a new computer. Most let the phone in right away; one whose user wants to be
+     * asked makes both users compare [SessionStatus.pairingCode] first.
+     */
     fun pair(name: String, address: ReceiverAddress) = begin(Run(null, name) { address })
 
     private fun begin(next: Run) {
@@ -97,7 +100,7 @@ class SenderSession(
             _status.update {
                 it.copy(
                     phase = Phase.Connecting, computerName = next.name, computer = next.fingerprint,
-                    problem = null, startRequested = false,
+                    overCable = false, problem = null, startRequested = false,
                 )
             }
             next.job = scope.launch(io) { keepConnected(next) }
@@ -248,22 +251,19 @@ class SenderSession(
     }
 
     private suspend fun runLink(run: Run): End {
-        val expected = run.fingerprint
+        val known = run.fingerprint
         val address = run.address()
-        val dialed = dialer.dial(address, expected)
-        val link = dialed.link
-        synchronized(lock) {
-            if (this.run !== run) {
-                link.close()
-                return End.Lost
-            }
-            run.link = link
+        var dialed = dial(run, address, known) ?: return End.Lost
+        var refused = attach(run, dialed)
+        if (known == null && (refused as? End.GiveUp)?.problem == Problem.NotPaired) {
+            // Its user wants to be asked. The same computer has to answer again.
+            dialed.link.close()
+            dialed = dial(run, address, dialed.computer) ?: return End.Lost
+            refused = pairOver(run, dialed)
         }
-
-        link.setReadTimeout(timing.attachTimeoutMillis)
-        val attached = if (expected == null) pairOver(run, dialed) else attach(link)
-        if (attached is End.GiveUp) return attached
-        if (expected == null) onPaired(PairedComputer(dialed.computer, run.name, address))
+        if (refused != null) return refused
+        if (known == null) onPaired(PairedComputer(dialed.computer, run.name, address))
+        val link = dialed.link
 
         link.setReadTimeout(timing.helloTimeoutMillis)
         while (true) {
@@ -273,6 +273,21 @@ class SenderSession(
                 handle(run, link, message)?.let { return it }
             }
         }
+    }
+
+    /** Returns null if the user has moved on. */
+    private fun dial(run: Run, address: ReceiverAddress, expected: Fingerprint?): Dialed? {
+        val dialed = dialer.dial(address, expected)
+        synchronized(lock) {
+            if (this.run !== run) {
+                dialed.link.close()
+                return null
+            }
+            run.link = dialed.link
+            _status.update { it.copy(overCable = address.overCable) }
+        }
+        dialed.link.setReadTimeout(timing.attachTimeoutMillis)
+        return dialed
     }
 
     private fun attachMessage(pair: Boolean, commitment: ByteArray = ByteArray(0)) = Message.Attach(
@@ -288,10 +303,22 @@ class SenderSession(
         },
     )
 
-    private fun attach(link: MessageLink): End? {
-        link.send(attachMessage(pair = false))
-        val reply = link.expect<Message.AttachReply>()
-        return if (reply.status == AttachStatus.Accepted) null else refusal(reply.status, pairing = false)
+    private fun nameIn(reply: Message.AttachReply, run: Run) =
+        reply.computerName.filterNot(Char::isISOControl).take(MAX_NAME).ifBlank { run.name }
+
+    private fun attach(run: Run, dialed: Dialed): End? {
+        dialed.link.send(attachMessage(pair = false))
+        val reply = dialed.link.expect<Message.AttachReply>()
+        if (reply.status != AttachStatus.Accepted) return refusal(reply.status, pairing = false)
+        synchronized(lock) {
+            if (this.run !== run) return End.Lost
+            if (run.fingerprint == null) {
+                run.fingerprint = dialed.computer
+                run.name = nameIn(reply, run)
+                _status.update { it.copy(computer = dialed.computer, computerName = run.name) }
+            }
+        }
+        return null
     }
 
     private fun pairOver(run: Run, dialed: Dialed): End? {
@@ -305,7 +332,7 @@ class SenderSession(
         }
         link.send(Message.PairReveal(Blob(nonce)))
         val code = Pairing.code(dialed.computer, dialer.phone, offer.nonce.bytes, nonce)
-        val name = offer.computerName.filterNot(Char::isISOControl).take(MAX_NAME).ifBlank { run.name }
+        val name = nameIn(offer, run)
         synchronized(lock) {
             if (this.run !== run) return End.Lost
             run.name = name
@@ -459,7 +486,7 @@ class SenderSession(
         capture.stop()
         ended.link.discardVideo()
         ended.ticker.cancel()
-        _status.update { it.copy(active = null, reducedByHeat = false, slowNetwork = false, framesPerSecond = 0) }
+        _status.update { it.copy(active = null, reducedByHeat = false, slowNetwork = false) }
     }
 
     /** Carries one stream's video to its link. Called from the encoder's thread. */
@@ -558,7 +585,7 @@ class SenderSession(
             if (!live) return@synchronized
             val frames = sent.getAndSet(0)
             if (_status.value.active != null) delivery.onSecond(frames, config?.mode?.fps ?: 0)
-            _status.update { it.copy(framesPerSecond = frames, slowNetwork = delivery.slow) }
+            _status.update { it.copy(slowNetwork = delivery.slow) }
         }
     }
 

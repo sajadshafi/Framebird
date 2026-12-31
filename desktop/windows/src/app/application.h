@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/cable_link.h"
 #include "app/device_directory.h"
 #include "app/phone_receiver.h"
 #include "app/settings.h"
@@ -24,6 +25,8 @@ namespace framebird::app {
 struct LaunchOptions {
     // Skips discovery and connects straight to this endpoint (development aid).
     std::optional<DeviceEndpoint> manual_endpoint;
+    // Treats Android emulators like phones on a cable (development aid).
+    bool cable_to_emulators = false;
 };
 
 // Composition root: owns discovery, the session, the video pipeline and the
@@ -64,12 +67,14 @@ private:
     void set_up_camera() override;
     void rename_camera(const std::string& name) override;
     void set_accept_phones(bool enabled) override;
+    void set_confirm_new_phones(bool enabled) override;
     void forget_phone(const pairing::Fingerprint& phone) override;
 
     void on_devices_changed(std::vector<DeviceEndpoint> devices);
     void on_phone_attached(const DeviceEndpoint& endpoint);
     void publish_devices();
     void drop_attached_phone();
+    std::string start_receiver();
     void update_receiver_view();
     void connect_to(const DeviceEndpoint& endpoint);
     void auto_connect();
@@ -98,6 +103,7 @@ private:
     SessionState session_state_ = SessionState::Idle;
     std::string session_endpoint_;
     PhoneReceiver receiver_;
+    CableLink cable_;
     vcam::VirtualCamera virtual_camera_;
     Session session_; // last: stopped first on destruction, before what it calls into
 };

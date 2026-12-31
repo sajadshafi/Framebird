@@ -214,8 +214,8 @@ TEST_CASE("video path: phones without capabilities use their presets") {
     CHECK(path.max_fps(1080) == 30);
     CHECK(path.max_fps(2160) == 0);
     // The limit is the old app, not the camera: say how to get more.
-    CHECK(path.check(2160).reason == "Update Framebird on the iPhone for 4K");
-    CHECK(path.check(1080, 60).reason == "Update Framebird on the iPhone for 60 fps at 1080p");
+    CHECK(path.check(2160).reason == "Update Framebird on the phone for 4K");
+    CHECK(path.check(1080, 60).reason == "Update Framebird on the phone for 60 fps at 1080p");
     CHECK(preset_for(path.resolve({1080, 30}).mode) == QualityPreset::HD1080p30);
     CHECK(preset_for(SetVideoMode{1920, 1080, 60}) == QualityPreset::HD1080p60);
     CHECK(resolution_label(2160) == "4K");

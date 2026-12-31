@@ -51,6 +51,8 @@ app::LaunchOptions parse_command_line() {
         const std::wstring arg = argv[i];
         if (arg == L"--connect" && i + 1 < argc) {
             options.manual_endpoint = parse_endpoint(win::to_utf8(argv[++i]));
+        } else if (arg == L"--cable-to-emulators") {
+            options.cable_to_emulators = true;
         } else if (arg == L"--verbose") {
             set_min_log_level(LogLevel::Debug);
         }
@@ -74,6 +76,23 @@ std::optional<int> run_helper_command() {
     }
     LocalFree(argv);
     return result;
+}
+
+// Two Framebirds would compete for the phone, the port and the camera. Brings the
+// one that is running to the front and returns true if there is one.
+bool show_running_instance() {
+    // Kept until the process ends.
+    static const HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\BirdsCode.Framebird");
+    if (!mutex || GetLastError() != ERROR_ALREADY_EXISTS) {
+        return false;
+    }
+    if (HWND window = FindWindowW(ui::kMainWindowClass, nullptr)) {
+        if (IsIconic(window)) {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window);
+    }
+    return true;
 }
 
 // Windows 11 throttles apps whose windows are minimized or covered (EcoQoS):
@@ -120,8 +139,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
     if (const auto exit_code = run_helper_command()) {
         return *exit_code;
     }
+    app::LaunchOptions options = parse_command_line();
+    if (!options.manual_endpoint && show_running_instance()) {
+        return 0;
+    }
     keep_full_speed_in_background();
     PlatformScope platform;
-    app::Application application(parse_command_line());
+    app::Application application(std::move(options));
     return application.run(instance, show_command);
 }
