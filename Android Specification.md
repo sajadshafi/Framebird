@@ -31,7 +31,7 @@ Framebird for Android turns an Android phone into a dependable live camera for W
 - Proposed minimum Android 10 (API 29), subject to prototype validation; target the current stable API at release.
 - Require Camera2 camera access and an AVC/H.264 encoder. Validate Pixel and non-Pixel devices before publishing a support list.
 - Publish signed Android App Bundle through Google Play and provide an internal testing artifact.
-- Package `com.birdscode.framebird`. Signing ownership is still open.
+- Application ID `dev.sajadshafi.framebird`, as registered in Google Play. The Kotlin packages stay `com.birdscode.framebird`.
 
 ## Screens and behavior
 

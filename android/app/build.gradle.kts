@@ -19,7 +19,7 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "com.birdscode.framebird"
+        applicationId = "dev.sajadshafi.framebird" // as registered in Google Play; can never change after release
         minSdk = 29
         targetSdk = 36
         versionCode = appBuild
