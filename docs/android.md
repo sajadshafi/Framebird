@@ -57,11 +57,13 @@ An emulator reaches the computer at `10.0.2.2`. Its network doesn't pass mDNS, s
 ## Releasing
 
 ```powershell
-$env:FRAMEBIRD_KEYSTORE = 'C:\path\to\upload.jks'
-$env:FRAMEBIRD_KEY_ALIAS = 'upload'
-# and FRAMEBIRD_KEYSTORE_PASSWORD, FRAMEBIRD_KEY_PASSWORD
+cd android
 ./gradlew :app:bundleRelease "-Pframebird.version=0.3.0" "-Pframebird.build=3"
+cd ..
+./scripts/sign-android.ps1 -Bundle android/app/build/outputs/bundle/release/app-release.aab
 ```
+
+The script creates the upload key the first time and asks for its password. To sign during the build instead, set `FRAMEBIRD_KEYSTORE`, `FRAMEBIRD_KEY_ALIAS`, `FRAMEBIRD_KEYSTORE_PASSWORD` and `FRAMEBIRD_KEY_PASSWORD`.
 
 `framebird.build` must rise with every upload. Without a key the build still succeeds, but the package is unsigned and can't be installed or published. The key is never stored in the repository; losing it means users can't update, unless Play App Signing holds it.
 
